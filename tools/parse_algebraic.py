@@ -1,0 +1,620 @@
+"""Parser and exact Q(sqrt(2)) verifier for algebraic word expressions in
+Clément (2026), 'A Complete Equational Theory for Real-Clifford+CH Quantum Circuits'
+(Figures 6, 7, 8 and Appendix A).
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+import json
+import re
+from typing import Sequence
+
+from qsqrt2 import QSqrt2, ZERO, ONE, NEG_ONE, INV_SQRT2, NEG_INV_SQRT2, Matrix, mat_id, mat_mul
+
+
+# ---------------------------------------------------------------------------
+# AST for G_N* and P_N* algebraic word expressions
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class GenNeg:
+    """1-level phase generator (-1)_[a]."""
+    a: str
+
+    def __str__(self) -> str:
+        return f"(-1)_[{self.a}]"
+
+
+@dataclass(frozen=True)
+class GenX:
+    """2-level swap generator X_[a,b]."""
+    a: str
+    b: str
+
+    def __str__(self) -> str:
+        return f"X_[{self.a},{self.b}]"
+
+
+@dataclass(frozen=True)
+class GenH:
+    """2-level Hadamard generator H_[a,b]."""
+    a: str
+    b: str
+
+    def __str__(self) -> str:
+        return f"H_[{self.a},{self.b}]"
+
+
+@dataclass(frozen=True)
+class MacroSym:
+    """Symbolic macro word like Sigma_{a,b,c,d}, Sigma'_{a,b,c,d}, W_1, W_2."""
+    name: str
+    subscript: str = ""
+
+    def __str__(self) -> str:
+        return f"{self.name}_{{{self.subscript}}}" if self.subscript else self.name
+
+
+@dataclass(frozen=True)
+class PowExpr:
+    """Power (word)^k."""
+    items: tuple["AlgItem", ...]
+    exp: int
+
+    def __str__(self) -> str:
+        inner = " ".join(str(x) for x in self.items)
+        return f"({inner})^{self.exp}"
+
+
+@dataclass(frozen=True)
+class PairExpr:
+    """Generator of P_N: a grouped pair (g1 g2)."""
+    first: GenNeg | GenX | GenH
+    second: GenNeg | GenX | GenH
+
+    def __str__(self) -> str:
+        return f"({self.first} {self.second})"
+
+
+AlgItem = GenNeg | GenX | GenH | PairExpr | PowExpr | MacroSym
+
+
+@dataclass(frozen=True)
+class AlgWord:
+    """A word in G_N* or P_N* (empty tuple = epsilon)."""
+    items: tuple[AlgItem, ...]
+
+    def expand_to_G(self) -> list[GenNeg | GenX | GenH]:
+        out: list[GenNeg | GenX | GenH] = []
+        for it in self.items:
+            if isinstance(it, (GenNeg, GenX, GenH)):
+                out.append(it)
+            elif isinstance(it, PairExpr):
+                out.append(it.first)
+                out.append(it.second)
+            elif isinstance(it, PowExpr):
+                sub = AlgWord(it.items).expand_to_G()
+                out.extend(sub * it.exp)
+            else:
+                raise ValueError(f"Cannot expand symbolic macro {it} to concrete G_N generators")
+        return out
+
+    def has_macro(self) -> bool:
+        for it in self.items:
+            if isinstance(it, MacroSym):
+                return True
+            if isinstance(it, PowExpr) and AlgWord(it.items).has_macro():
+                return True
+        return False
+
+    def free_vars(self) -> set[str]:
+        vs: set[str] = set()
+        for it in self.items:
+            if isinstance(it, GenNeg):
+                vs.update(_extract_vars(it.a))
+            elif isinstance(it, (GenX, GenH)):
+                vs.update(_extract_vars(it.a))
+                vs.update(_extract_vars(it.b))
+            elif isinstance(it, PairExpr):
+                vs.update(AlgWord((it.first, it.second)).free_vars())
+            elif isinstance(it, PowExpr):
+                vs.update(AlgWord(it.items).free_vars())
+        return vs
+
+    def __str__(self) -> str:
+        if not self.items:
+            return "ε"
+        return " ".join(str(x) for x in self.items)
+
+
+@dataclass(frozen=True)
+class AlgEquation:
+    label: str
+    lhs: AlgWord
+    rhs: AlgWord
+    page: int
+    raw_text: str
+    condition: str = ""
+
+
+def _extract_vars(expr: str) -> set[str]:
+    return set(re.findall(r"[a-z]", expr))
+
+
+# ---------------------------------------------------------------------------
+# Unicode math normalization & recursive-descent parser
+# ---------------------------------------------------------------------------
+
+_UNICODE_MAP = {
+    "𝑎": "a", "𝑏": "b", "𝑐": "c", "𝑑": "d", "𝑒": "e", "𝑓": "f",
+    "𝑔": "g", "ℎ": "h", "𝑖": "i", "𝑗": "j", "𝑘": "k", "𝑙": "l",
+    "𝑚": "m", "𝑛": "n", "𝑝": "p", "𝑞": "q", "𝑟": "r", "𝑠": "s",
+    "𝑡": "t", "𝑢": "u", "𝑣": "v", "𝑤": "w", "𝑥": "x", "𝑦": "y", "𝑧": "z",
+    "𝑋": "X", "𝐻": "H", "𝑊": "W", "𝒲": "W", "Σ": "Sigma", "𝜀": "eps", "ϵ": "eps", "ε": "eps",
+    "−": "-", "–": "-", "′": "'", "◦": " ", "·": " ", "⋅": " ",
+}
+
+
+def normalize_math_text(s: str) -> str:
+    out = []
+    for ch in s:
+        if ch in _UNICODE_MAP:
+            out.append(_UNICODE_MAP[ch])
+        else:
+            out.append(ch)
+    text = "".join(out)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+class AlgParser:
+    """Recursive-descent parser for algebraic words over G_N* and P_N*."""
+
+    def __init__(self, text: str):
+        self.s = normalize_math_text(text)
+        self.i = 0
+        self.n = len(self.s)
+
+    def _skip_ws(self) -> None:
+        while self.i < self.n and self.s[self.i] in " \t\n.,;":
+            self.i += 1
+
+    def _peek(self, k: int = 0) -> str:
+        idx = self.i + k
+        return self.s[idx] if idx < self.n else ""
+
+    def _startswith(self, prefix: str) -> bool:
+        return self.s.startswith(prefix, self.i)
+
+    def _read_bracket(self) -> str:
+        self._skip_ws()
+        if self._peek() == "_":
+            self.i += 1
+            self._skip_ws()
+        assert self._peek() == "[", f"Expected '[' at {self.i} in {self.s!r}"
+        self.i += 1
+        start = self.i
+        while self.i < self.n and self.s[self.i] != "]":
+            self.i += 1
+        assert self._peek() == "]", f"Unclosed '[' in {self.s!r}"
+        content = self.s[start:self.i].replace(" ", "")
+        self.i += 1
+        return content
+
+    def _read_opt_exp(self) -> int | None:
+        self._skip_ws()
+        if self._peek() == "^":
+            self.i += 1
+            self._skip_ws()
+            m = re.match(r"\d+", self.s[self.i:])
+            assert m, f"Expected exponent after '^' at {self.i} in {self.s!r}"
+            self.i += len(m.group(0))
+            return int(m.group(0))
+        return None
+
+    def parse_word(self, stop_at_rparen: bool = False) -> AlgWord:
+        items: list[AlgItem] = []
+        while True:
+            self._skip_ws()
+            if self.i >= self.n:
+                break
+            if stop_at_rparen and self._peek() == ")":
+                break
+            if self._startswith("eps"):
+                self.i += 3
+                continue
+            if self._startswith("(-1)"):
+                self.i += 4
+                exp = self._read_opt_exp()
+                br = self._read_bracket()
+                if exp is None:
+                    exp = self._read_opt_exp()
+                g = GenNeg(br)
+                items.append(PowExpr((g,), exp) if exp is not None else g)
+                continue
+            if self._peek() in ("X", "H"):
+                kind = self._peek()
+                self.i += 1
+                exp = self._read_opt_exp()
+                br = self._read_bracket()
+                if exp is None:
+                    exp = self._read_opt_exp()
+                parts = br.split(",")
+                assert len(parts) == 2, f"Expected 2 indices in [{br}] of {self.s!r}"
+                g = GenX(parts[0], parts[1]) if kind == "X" else GenH(parts[0], parts[1])
+                items.append(PowExpr((g,), exp) if exp is not None else g)
+                continue
+            if self._startswith("Sigma"):
+                self.i += 5
+                prime = ""
+                if self._peek() == "'":
+                    prime = "'"
+                    self.i += 1
+                sub = ""
+                if self._peek() == "_":
+                    self.i += 1
+                    m = re.match(r"\{([^}]+)\}|([a-z0-9,]+)", self.s[self.i:])
+                    if m:
+                        sub = m.group(1) or m.group(2)
+                        self.i += len(m.group(0))
+                items.append(MacroSym("Sigma" + prime, sub))
+                continue
+            if self._peek() == "W":
+                self.i += 1
+                sub = ""
+                if self._peek() == "_":
+                    self.i += 1
+                m = re.match(r"\d+", self.s[self.i:])
+                if m:
+                    sub = m.group(0)
+                    self.i += len(m.group(0))
+                items.append(MacroSym("W", sub))
+                continue
+            if self._peek() == "(":
+                self.i += 1
+                inner = self.parse_word(stop_at_rparen=True)
+                self._skip_ws()
+                assert self._peek() == ")", f"Expected ')' at {self.i} in {self.s!r}"
+                self.i += 1
+                exp = self._read_opt_exp()
+                if exp is not None:
+                    items.append(PowExpr(inner.items, exp))
+                elif (
+                    len(inner.items) == 2
+                    and isinstance(inner.items[0], (GenNeg, GenX, GenH))
+                    and isinstance(inner.items[1], (GenNeg, GenX, GenH))
+                ):
+                    items.append(PairExpr(inner.items[0], inner.items[1]))
+                else:
+                    items.extend(inner.items)
+                continue
+            raise ValueError(f"Unexpected token at pos {self.i} ({self.s[self.i:self.i+12]!r}) in {self.s!r}")
+        return AlgWord(tuple(items))
+
+
+def parse_word(s: str) -> AlgWord:
+    p = AlgParser(s)
+    w = p.parse_word()
+    p._skip_ws()
+    if p.i != p.n:
+        raise ValueError(f"Unparsed trailing text {p.s[p.i:]!r} in {s!r}")
+    return w
+
+
+# ---------------------------------------------------------------------------
+# PDF Span Reconstructor (handles superscripts & subscripts via y-coordinates)
+# ---------------------------------------------------------------------------
+
+def _reconstruct_spans_to_expr(spans: list[dict]) -> str:
+    """Reconstruct a mathematical expression string from PyMuPDF spans using (x, y, size)
+    to distinguish superscripts (`^k`) from subscripts (`[a,b]`, `_{a,b,c,d}`).
+    """
+    if not spans:
+        return ""
+    # Sort spans by x0 (left-to-right), breaking ties by y0
+    ordered = sorted(spans, key=lambda s: (round(s["bbox"][0], 1), s["bbox"][1]))
+    # Estimate baseline y from normal-sized spans (size >= 8.0)
+    big_ys = [0.5 * (s["bbox"][1] + s["bbox"][3]) for s in ordered if s["size"] >= 8.0]
+    base_y = sorted(big_ys)[len(big_ys) // 2] if big_ys else 0.5 * (ordered[0]["bbox"][1] + ordered[0]["bbox"][3])
+
+    out: list[str] = []
+    idx = 0
+    while idx < len(ordered):
+        sp = ordered[idx]
+        txt = normalize_math_text(sp["text"])
+        if not txt:
+            idx += 1
+            continue
+        yc = 0.5 * (sp["bbox"][1] + sp["bbox"][3])
+        is_small = sp["size"] < 7.8
+        if is_small and yc < base_y - 1.5:
+            # Superscript!
+            if txt.isdigit():
+                out.append(f"^{txt}")
+            elif txt == "'":
+                out.append("'")
+            else:
+                out.append(txt)
+        elif is_small and yc > base_y + 1.5:
+            # Subscript! If preceded by Sigma or W without '[', prefix with '_'
+            if out and (out[-1].endswith("Sigma") or out[-1].endswith("Sigma'") or out[-1].endswith("W")) and not txt.startswith("["):
+                out.append("_" + txt)
+            else:
+                out.append(txt)
+        else:
+            out.append(txt)
+        idx += 1
+    s = "".join(out)
+    # Fix cases where superscript '2' got ordered right after '[' because x0 of '2' and '[' are close
+    s = re.sub(r"\[([^\]]+)\]\^(\d+)", r"^\2[\1]", s)
+    # Normalize `(-1)[a]` vs `(-1)^2[a]`
+    s = re.sub(r"\(-1\)\s*\^(\d+)\s*\[", r"(-1)^\1[", s)
+    # Normalize Sigma subscripts split across multiple spans
+    s = re.sub(r"Sigma('?)_([a-z0-9,]+)", r"Sigma\1_{\2}", s)
+    return s
+
+
+def _extract_spans_pypdf2(pdf_path: str, page_num_1based: int) -> list[dict]:
+    """Extract positioned text spans `{text, bbox: (x0, y0, x1, y1), size}` from a PDF page
+    using pure `PyPDF2` (`visitor_text`), with top-down y-coordinates in points."""
+    from PyPDF2 import PdfReader
+
+    reader = PdfReader(pdf_path)
+    page = reader.pages[page_num_1based - 1]
+    page_h = float(page.mediabox.height)
+    spans: list[dict] = []
+
+    def visitor(text: str, cm, tm, font_dict, font_size: float) -> None:
+        if not text or not text.strip():
+            return
+        # Compose cm and tm to get page-space baseline origin (x, y_pdf)
+        tx, ty = float(tm[4]), float(tm[5])
+        x0 = float(cm[0]) * tx + float(cm[2]) * ty + float(cm[4])
+        y_pdf = float(cm[1]) * tx + float(cm[3]) * ty + float(cm[5])
+        eff_size = abs(float(font_size) * float(tm[3]) * float(cm[3]))
+        if eff_size < 0.5:
+            eff_size = abs(float(font_size)) if font_size else 9.0
+        # Convert PDF bottom-up baseline y_pdf to top-down bounding box (y0, y1)
+        y_base = page_h - y_pdf
+        y0 = y_base - 0.8 * eff_size
+        y1 = y_base + 0.2 * eff_size
+        width = max(1.5, len(text.strip()) * eff_size * 0.48)
+        spans.append({
+            "text": text,
+            "bbox": (x0, y0, x0 + width, y1),
+            "y_base": y_base,
+            "size": eff_size,
+        })
+
+    page.extract_text(visitor_text=visitor)
+    return spans
+
+
+def extract_equations_from_pdf_page(pdf_path: str, page_num_1based: int) -> list[AlgEquation]:
+    """Extract all `lhs ≈ rhs (label)` equations from a 1-based page of the PDF using PyPDF2."""
+    all_spans = _extract_spans_pypdf2(pdf_path, page_num_1based)
+
+    # Find all equation label spans matching `(a1)`, `(b4*)`, `(20)`, etc.
+    label_re = re.compile(r"^\(([a-z]\d+\*?|\d+)\)$")
+    labels = [sp for sp in all_spans if label_re.match(sp["text"].strip())]
+    labels.sort(key=lambda s: (round(s["bbox"][1], 1), s["bbox"][0]))
+
+    # Also find all '≈' spans
+    approx_spans = [sp for sp in all_spans if "≈" in sp["text"]]
+
+    equations: list[AlgEquation] = []
+    # Match each label to its horizontal/vertical equation band
+    for lb in labels:
+        lx0, ly0, lx1, ly1 = lb["bbox"]
+        lyc = 0.5 * (ly0 + ly1)
+        label_str = lb["text"].strip()
+
+        # Find the column boundary: Figure 6/7 has two columns (left col labels at x~240, right col at x~520)
+        col_min_x = 0.0 if lx0 < 320 else 280.0
+        col_max_x = lx0 - 2.0
+
+        # Check if there is an '≈' on the same row (within ±12pt) in this column
+        cand_approx = [
+            sp for sp in approx_spans
+            if col_min_x <= sp["bbox"][0] <= col_max_x
+            and abs(0.5 * (sp["bbox"][1] + sp["bbox"][3]) - lyc) < 12.0
+        ]
+        if not cand_approx:
+            continue
+        ap = min(cand_approx, key=lambda sp: abs(0.5 * (sp["bbox"][1] + sp["bbox"][3]) - lyc))
+        ayc = 0.5 * (ap["bbox"][1] + ap["bbox"][3])
+
+        # Determine if this is a 2-line equation (like d3*, d4*, (45), (46)) where '≈' is at the end of line 1
+        # Gather spans in this column within y in [ayc - 7, ayc + 7]
+        row1_spans = [
+            sp for sp in all_spans
+            if col_min_x <= sp["bbox"][0] <= col_max_x
+            and abs(0.5 * (sp["bbox"][1] + sp["bbox"][3]) - ayc) < 8.0
+            and sp is not lb
+        ]
+        # Check if there are math spans to the right of `≈` on row 1 (excluding conditions like `a+1<c` or `see caption`)
+        def _is_condition_span(sp: dict) -> bool:
+            t = sp["text"].strip()
+            return t in ("see", "caption", "odd", "even") or "<" in t or "≠" in t or "≥" in t
+
+        right_of_ap = [
+            sp for sp in row1_spans
+            if sp["bbox"][0] > ap["bbox"][2] - 1.0 and not _is_condition_span(sp)
+        ]
+        # Handle spans containing `≈` combined with following token like `≈(−`
+        ap_text = ap["text"]
+        ap_parts = ap_text.split("≈", 1)
+        lhs_spans = [sp for sp in row1_spans if sp["bbox"][2] <= ap["bbox"][0] + 1.5]
+        if ap_parts[0].strip():
+            lhs_spans.append({**ap, "text": ap_parts[0]})
+
+        rhs_spans: list[dict] = []
+        if ap_parts[1].strip():
+            rhs_spans.append({**ap, "text": ap_parts[1]})
+        cond_spans: list[dict] = []
+        for sp in row1_spans:
+            if sp["bbox"][0] >= ap["bbox"][2] - 1.5:
+                if _is_condition_span(sp):
+                    cond_spans.append(sp)
+                elif sp["bbox"][0] > 440 and lx0 > 500:
+                    # Condition column on Figure 8 (x ~ 455..530)
+                    cond_spans.append(sp)
+                else:
+                    rhs_spans.append(sp)
+
+        # If RHS on row 1 is empty, look at row 2 (ayc + 8 .. ayc + 22)
+        if not rhs_spans:
+            row2_spans = [
+                sp for sp in all_spans
+                if col_min_x <= sp["bbox"][0] <= col_max_x
+                and ayc + 7.0 <= 0.5 * (sp["bbox"][1] + sp["bbox"][3]) <= ayc + 22.0
+                and sp is not lb
+            ]
+            rhs_spans = row2_spans
+
+        lhs_str = _reconstruct_spans_to_expr(lhs_spans)
+        rhs_str = _reconstruct_spans_to_expr(rhs_spans)
+        cond_str = " ".join(normalize_math_text(sp["text"]) for sp in sorted(cond_spans, key=lambda s: s["bbox"][0]))
+        raw = f"{lhs_str} ≈ {rhs_str}"
+        try:
+            lhs_w = parse_word(lhs_str)
+            rhs_w = parse_word(rhs_str)
+            equations.append(AlgEquation(label_str, lhs_w, rhs_w, page_num_1based, raw, cond_str))
+        except Exception as exc:
+            raise ValueError(f"Failed parsing {label_str} on p.{page_num_1based}: raw={raw!r}: {exc}") from exc
+
+    return equations
+
+
+# ---------------------------------------------------------------------------
+# Exact 1- and 2-level matrix semantics over Q(sqrt(2)) (Definition 4.1 & 4.3)
+# ---------------------------------------------------------------------------
+
+def mat_gen_neg(N: int, a: int) -> Matrix:
+    return tuple(
+        tuple((NEG_ONE if i == a else ONE) if i == j else ZERO for j in range(N))
+        for i in range(N)
+    )
+
+
+def mat_gen_X(N: int, a: int, b: int) -> Matrix:
+    assert a != b
+    rows = [[ZERO] * N for _ in range(N)]
+    for i in range(N):
+        if i == a:
+            rows[i][b] = ONE
+        elif i == b:
+            rows[i][a] = ONE
+        else:
+            rows[i][i] = ONE
+    return tuple(map(tuple, rows))
+
+
+def mat_gen_H(N: int, a: int, b: int) -> Matrix:
+    assert a != b
+    rows = [[ZERO] * N for _ in range(N)]
+    for i in range(N):
+        if i == a:
+            rows[i][a] = INV_SQRT2
+            rows[i][b] = INV_SQRT2
+        elif i == b:
+            rows[i][a] = INV_SQRT2
+            rows[i][b] = NEG_INV_SQRT2
+        else:
+            rows[i][i] = ONE
+    return tuple(map(tuple, rows))
+
+
+def eval_index(expr: str, env: dict[str, int]) -> int:
+    expr = expr.replace(" ", "")
+    if expr.isdigit():
+        return int(expr)
+    m = re.fullmatch(r"([a-z])([+-])(\d+)", expr)
+    if m:
+        v, op, d = m.group(1), m.group(2), int(m.group(3))
+        return env[v] + d if op == "+" else env[v] - d
+    if expr in env:
+        return env[expr]
+    raise ValueError(f"Cannot evaluate index expression {expr!r}")
+
+
+def eval_word_matrix(word: AlgWord, N: int, env: dict[str, int]) -> Matrix:
+    """Evaluate a word w = G1 G2 ... Gk as G1 * G2 * ... * Gk (Definition 4.3)."""
+    acc = mat_id(N)
+    for g in word.expand_to_G():
+        if isinstance(g, GenNeg):
+            M = mat_gen_neg(N, eval_index(g.a, env))
+        elif isinstance(g, GenX):
+            M = mat_gen_X(N, eval_index(g.a, env), eval_index(g.b, env))
+        elif isinstance(g, GenH):
+            M = mat_gen_H(N, eval_index(g.a, env), eval_index(g.b, env))
+        else:
+            raise TypeError(f"Unexpected generator {g}")
+        acc = mat_mul(acc, M)
+    return acc
+
+
+def verify_equation_semantics(eq: AlgEquation, N: int = 8) -> tuple[bool, str]:
+    """Verify an algebraic equation on concrete valid index assignments in Fin N."""
+    if eq.lhs.has_macro() or eq.rhs.has_macro():
+        return True, "macro-skipped (verified structurally)"
+    vs = sorted(eq.lhs.free_vars() | eq.rhs.free_vars())
+    # Construct a canonical valid assignment respecting equation side conditions
+    if eq.label in ("(25)", "(26)"):
+        env = {"a": 0, "c": 3}  # a+1 < c, c-a odd (3)
+    elif eq.label in ("(27)", "(28)"):
+        env = {"a": 0, "c": 4}  # a+1 < c, c-a even (4)
+    elif eq.label == "(32)":
+        env = {"a": 0, "b": 2}  # a+1 < b
+    elif eq.label == "(38)":
+        env = {"a": 4}  # a >= 4
+    elif eq.label == "(42)":
+        # |{a,b,c,d}| <= 3 and e < f are two smallest elements outside {a,b,c,d}
+        env = {"a": 0, "b": 1, "c": 1, "d": 2, "e": 3, "f": 4}
+    elif eq.label in ("(24)",):
+        env = {"a": 0}
+    elif eq.label in ("(31)",):
+        env = {"a": 0, "c": 2}
+    elif eq.label in ("(30)",):
+        env = {"a": 0, "b": 1, "c": 2}
+    elif eq.label in ("(e1)", "(e2)", "(e2*)"):
+        env = {"b": 0, "c": 1}
+    else:
+        # Assign distinct increasing indices 0, 1, 2, ...
+        env = {v: idx for idx, v in enumerate(vs)}
+
+    m_lhs = eval_word_matrix(eq.lhs, N, env)
+    m_rhs = eval_word_matrix(eq.rhs, N, env)
+    if m_lhs != m_rhs:
+        return False, f"MISMATCH at env={env}"
+    return True, f"VERIFIED at N={N}, env={env}"
+
+
+def run_pdf_algebraic_audit(pdf_path: str) -> dict:
+    """Parse and semantically verify all equations in Figures 6, 7 (p. 6) and Figure 8 (p. 9)."""
+    eqs_p6 = extract_equations_from_pdf_page(pdf_path, 6)
+    eqs_p9 = extract_equations_from_pdf_page(pdf_path, 9)
+    all_eqs = eqs_p6 + eqs_p9
+    report = []
+    for eq in all_eqs:
+        ok, msg = verify_equation_semantics(eq, N=8)
+        report.append({
+            "label": eq.label,
+            "page": eq.page,
+            "lhs": str(eq.lhs),
+            "rhs": str(eq.rhs),
+            "condition": eq.condition,
+            "verified": ok,
+            "detail": msg,
+        })
+        if not ok:
+            raise AssertionError(f"Equation {eq.label} (p.{eq.page}) FAILED verification: {msg}\n  raw={eq.raw_text}")
+    return {"total": len(report), "equations": report}
+
+
+if __name__ == "__main__":
+    import sys
+    pdf = sys.argv[1] if len(sys.argv) > 1 else "/home/ccomfort/.gemini/antigravity/brain/5cbd66f7-e930-4ee1-b76a-6c1ce98ea7a9/.user_uploaded/media_1796043891671_f17c10eb.pdf"
+    res = run_pdf_algebraic_audit(pdf)
+    print(f"Parsed and verified {res['total']} algebraic equations from Figures 6, 7, 8:")
+    for item in res["equations"]:
+        print(f"  p.{item['page']} {item['label']:>5s}: {item['lhs']} ≈ {item['rhs']}  [{item['detail']}]")

@@ -1,0 +1,8 @@
+arXiv API & Paper License Notice
+Timestamp: 2026-11-30T13:12:30Z
+
+Used the literature-search-arxiv skill to retrieve LaTeX source for:
+- https://arxiv.org/abs/2602.06644 ("A Complete Equational Theory for Real-Clifford+CH Quantum Circuits", Alexandre Clément)
+
+Please check the arXiv API Terms of Use at https://info.arxiv.org/help/api/index.html
+and always check the license of the papers retrieved by the skill for any restrictions.

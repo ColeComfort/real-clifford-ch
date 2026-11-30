@@ -1,0 +1,6 @@
+.lake/
+.work/
+.arxiv_source/
+__pycache__/
+*.pyc
+.pytest_cache/
