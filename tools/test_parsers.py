@@ -6,8 +6,11 @@
 from __future__ import annotations
 
 from fractions import Fraction
+from functools import lru_cache
 import os
 import sys
+import tempfile
+from typing import Sequence
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -475,7 +478,7 @@ class TestSection8EncodingDecoding(unittest.TestCase):
         ga = cls.gray_bits(n, a)
         ga1 = cls.gray_bits(n, a + 1)
         k = next(j for j in range(n) if ga[j] != ga1[j])
-        return cls.place_mc1(n, k, list(ga[:k]), list(ga[k + 1 :]), qs.mcZ_anc(n - 1))
+        return cls.place_mc1_lean(n, k, list(ga[:k]), list(ga[k + 1 :]), qs.mcZ_anc(n - 1))
 
     @classmethod
     def dn_neg_neg(cls, n: int, a: int, b: int) -> qs.Circ:
@@ -496,7 +499,7 @@ class TestSection8EncodingDecoding(unittest.TestCase):
             body = qs.mcZX(n - 1) if beta == 0 else qs.mcXZ(n - 1)
         else:
             body = qs.mcXZ(n - 1) if beta == 0 else qs.mcZX(n - 1)
-        return cls.place_mc1(n, k, list(ga[:k]), list(ga[k + 1 :]), body)
+        return cls.place_mc1_lean(n, k, list(ga[:k]), list(ga[k + 1 :]), body)
 
     @classmethod
     def dn_neg_x_core(cls, n: int, use_upper: bool, a: int, b: int) -> qs.Circ:
@@ -714,14 +717,73 @@ class TestSection8EncodingDecoding(unittest.TestCase):
         raise ValueError(f"Unknown GenP tuple: {g}")
 
     @classmethod
+    def canon_sigma_word(cls, a: int, b: int, c: int, d: int) -> tuple[list[tuple], list[tuple]]:
+        ts = cls.even_transp4(a, b, c, d)
+        sig = [("XX", ts[i][0], ts[i][1], ts[i + 1][0], ts[i + 1][1]) for i in range(0, len(ts), 2)]
+        rts = list(reversed(ts))
+        sigp = [("XX", rts[i][0], rts[i][1], rts[i + 1][0], rts[i + 1][1]) for i in range(0, len(rts), 2)]
+        return sig, sigp
+
+    @classmethod
     def dn_word(cls, n: int, w: list[tuple]) -> qs.Circ:
         acc = qs.id_n(n)
         for g in reversed(w):
             acc = qs.seq(cls.dn_gen(n, g), acc)
         return acc
 
+    @classmethod
+    @lru_cache(maxsize=None)
+    def _dn_gen_sem(cls, n: int, g: tuple) -> qs.Matrix:
+        tag = g[0]
+        if tag == "negNeg":
+            return cls.dn_neg_neg(n, g[1], g[2]).sem()
+        if tag == "negX":
+            return cls.dn_neg_x(n, g[1], g[2], g[3]).sem()
+        if tag == "XX":
+            return qs.mat_mul(
+                cls._dn_gen_sem(n, ("negX", g[1], g[1], g[2])),
+                cls._dn_gen_sem(n, ("negX", g[2], g[3], g[4])),
+            )
+        if tag == "HH":
+            a, b, c, d = g[1], g[2], g[3], g[4]
+            if len({a, b, c, d}) == 4:
+                ga = cls.gray_bits(n, a)
+                gb1 = cls.find_gray_box1(n, a, b, c, d)
+                if gb1 is not None:
+                    j1, j2 = gb1
+                    return cls.place_mcH_Hbox(n, j1, j2, list(ga[:j1]), list(ga[j1 + 1 : j2]), list(ga[j2 + 1 :])).sem()
+                gb2 = cls.find_gray_box2(n, a, b, c, d)
+                if gb2 is not None:
+                    j1, j2 = gb2
+                    return cls.place_mcH_boxH(n, j1, j2, list(ga[:j1]), list(ga[j1 + 1 : j2]), list(ga[j2 + 1 :])).sem()
+                sig, sigp = cls.canon_sigma_word(a, b, c, d)
+                return qs.mat_mul(
+                    cls._dn_word_sem(n, tuple(sig)),
+                    qs.mat_mul(cls._mcH_0132_sem(n), cls._dn_word_sem(n, tuple(sigp))),
+                )
+            avail = [x for x in range(1 << n) if x not in (a, b, c, d)]
+            e, f = avail[0], avail[1]
+            return qs.mat_mul(
+                cls._dn_gen_sem(n, ("HH", a, b, e, f)),
+                cls._dn_gen_sem(n, ("HH", e, f, c, d)),
+            )
+        raise ValueError(f"Unknown GenP tuple: {g}")
+
+    @classmethod
+    @lru_cache(maxsize=None)
+    def _mcH_0132_sem(cls, n: int) -> qs.Matrix:
+        return cls.mcH_0132(n).sem()
+
+    @classmethod
+    def _dn_word_sem(cls, n: int, w: Sequence[tuple]) -> qs.Matrix:
+        acc = qs.mat_id(1 << n)
+        for g in w:
+            acc = qs.mat_mul(acc, cls._dn_gen_sem(n, g))
+        return acc
+
     def test_appendix_d_multi_controlled_laws(self) -> None:
-        # Exact Q(sqrt(2)) verification of all 5 fields of AppendixDMultiControlledLaws
+        # Exact Q(sqrt(2)) verification of PP^2 = id2 and all 5 fields of AppendixDMultiControlledLaws
+        self.assertEqual(qs.seq(qs.PP, qs.PP).sem(), qs.id_n(2).sem(), "PP^2 != id2")
         for k in range(4):
             mz = qs.mcZ_anc(k)
             self.assertEqual(qs.seq(mz, mz).sem(), qs.id_n(k + 1).sem(), f"mcZ_anc_invol({k}) failed")
@@ -747,6 +809,11 @@ class TestSection8EncodingDecoding(unittest.TestCase):
                 for y in self.all_bits(rem):
                     a = self.gray_inv(3, x + [0] + y)
                     b = self.gray_inv(3, x + [1] + y)
+                    # Confirm Lean's moveDown/moveUp placeMc1 agrees with conj_perm placement
+                    self.assertEqual(
+                        self.place_mc1_lean(3, k, x, y, qs.mcZ_anc(2)).sem(),
+                        self.place_mc1(3, k, x, y, qs.mcZ_anc(2)).sem(),
+                    )
                     self.assertEqual(
                         self.dn_neg_neg(3, a, b).sem(),
                         self.place_mc1_lean(3, k, x, y, qs.mcZ_anc(2)).sem(),
@@ -760,70 +827,148 @@ class TestSection8EncodingDecoding(unittest.TestCase):
                         self.place_mc1_lean(3, k, x, y, qs.mcZX(2)).sem(),
                     )
 
+    @classmethod
+    def _encode_gate(cls, n: int, k: int, rem: int, kind: str, paper_l0: bool = False) -> list[tuple]:
+        """Encode elementary gate at (k, rem).
+        `paper_l0=False` matches `Encoding.lean:218-297` (`x ++ [0/1, ...]`);
+        `paper_l0=True` matches Clément (2026) Def 8.2 p. 11 (`[0/1] ++ x ++ [...]`)."""
+        if kind == "Z":
+            if rem >= 1:
+                return [("negNeg", cls.gray_inv(n, x + [1, 0] + y), cls.gray_inv(n, x + [1, 1] + y))
+                        for x in cls.all_bits(k) for y in cls.all_bits(rem - 1)]
+            if paper_l0:
+                return [("negNeg", cls.gray_inv(n, [0] + x + [1]), cls.gray_inv(n, [1] + x + [1]))
+                        for x in cls.all_bits(k - 1)]
+            return [("negNeg", cls.gray_inv(n, x + [0, 1]), cls.gray_inv(n, x + [1, 1]))
+                    for x in cls.all_bits(k - 1)]
+        if kind == "CZ":
+            if rem >= 1:
+                return [("negNeg", cls.gray_inv(n, x + [1, 1, 0] + y), cls.gray_inv(n, x + [1, 1, 1] + y))
+                        for x in cls.all_bits(k) for y in cls.all_bits(rem - 1)]
+            if paper_l0:
+                return [("negNeg", cls.gray_inv(n, [0] + x + [1, 1]), cls.gray_inv(n, [1] + x + [1, 1]))
+                        for x in cls.all_bits(k - 1)]
+            return [("negNeg", cls.gray_inv(n, x + [0, 1, 1]), cls.gray_inv(n, x + [1, 1, 1]))
+                    for x in cls.all_bits(k - 1)]
+        if kind == "H":
+            if rem >= 1:
+                return [("HH", cls.gray_inv(n, x + [0, 0] + y), cls.gray_inv(n, x + [1, 0] + y),
+                         cls.gray_inv(n, x + [0, 1] + y), cls.gray_inv(n, x + [1, 1] + y))
+                        for x in cls.all_bits(k) for y in cls.all_bits(rem - 1)]
+            if paper_l0:
+                return [("HH", cls.gray_inv(n, [0] + x + [0]), cls.gray_inv(n, [0] + x + [1]),
+                         cls.gray_inv(n, [1] + x + [0]), cls.gray_inv(n, [1] + x + [1]))
+                        for x in cls.all_bits(k - 1)]
+            return [("HH", cls.gray_inv(n, x + [0, 0]), cls.gray_inv(n, x + [0, 1]),
+                     cls.gray_inv(n, x + [1, 0]), cls.gray_inv(n, x + [1, 1]))
+                    for x in cls.all_bits(k - 1)]
+        if kind == "CH":
+            if rem >= 1:
+                return [("HH", cls.gray_inv(n, x + [1, 0, 0] + y), cls.gray_inv(n, x + [1, 1, 0] + y),
+                         cls.gray_inv(n, x + [1, 0, 1] + y), cls.gray_inv(n, x + [1, 1, 1] + y))
+                        for x in cls.all_bits(k) for y in cls.all_bits(rem - 1)]
+            if paper_l0:
+                return [("HH", cls.gray_inv(n, [0] + x + [1, 0]), cls.gray_inv(n, [0] + x + [1, 1]),
+                         cls.gray_inv(n, [1] + x + [1, 0]), cls.gray_inv(n, [1] + x + [1, 1]))
+                        for x in cls.all_bits(k - 1)]
+            return [("HH", cls.gray_inv(n, x + [0, 1, 0]), cls.gray_inv(n, x + [0, 1, 1]),
+                     cls.gray_inv(n, x + [1, 1, 0]), cls.gray_inv(n, x + [1, 1, 1]))
+                    for x in cls.all_bits(k - 1)]
+        if kind == "SWAP":
+            pa_w = [("negX", cls.gray_inv(n, x + [1, 1] + y), cls.gray_inv(n, x + [1, 0] + y),
+                     cls.gray_inv(n, x + [1, 1] + y))
+                    for x in cls.all_bits(k) for y in cls.all_bits(rem)]
+            pb_w = [("negX", cls.gray_inv(n, x + [0, 1] + y), cls.gray_inv(n, x + [0, 1] + y),
+                     cls.gray_inv(n, x + [1, 1] + y))
+                    for x in cls.all_bits(k) for y in cls.all_bits(rem)]
+            return cls._encode_gate(n, k, rem, "CZ", paper_l0=paper_l0) + pa_w + pb_w + pa_w
+        raise ValueError(f"Unknown gate kind {kind!r}")
+
     def test_lemma_8_6_all_12_placements_n3(self) -> None:
-        def enc_z(k: int, rem: int) -> list[tuple]:
-            if rem >= 1:
-                return [("negNeg", self.gray_inv(3, x + [1, 0] + y), self.gray_inv(3, x + [1, 1] + y))
-                        for x in self.all_bits(k) for y in self.all_bits(rem - 1)]
-            return [("negNeg", self.gray_inv(3, x + [0, 1]), self.gray_inv(3, x + [1, 1]))
-                    for x in self.all_bits(k - 1)]
+        # Check both Encoding.lean's E_{k,0} and Clément (2026) Def 8.2 p. 11 E_{k,0}
+        gate_map = {"Z": qs.Z, "H": qs.H, "CZ": qs.CZ, "CH": qs.CH, "SWAP": qs.SWAP}
+        for paper_l0 in (False, True):
+            placements = [
+                (0, "Z", 2), (1, "Z", 1), (2, "Z", 0),
+                (0, "H", 2), (1, "H", 1), (2, "H", 0),
+                (0, "CZ", 1), (1, "CZ", 0),
+                (0, "CH", 1), (1, "CH", 0),
+                (0, "SWAP", 1), (1, "SWAP", 0),
+            ]
+            for k, kind, rem in placements:
+                word = self._encode_gate(3, k, rem, kind, paper_l0=paper_l0)
+                self.assertEqual(
+                    self._dn_word_sem(3, word),
+                    qs.place(3, k, gate_map[kind]).sem(),
+                    f"Lemma 8.6 n=3 mismatch for {kind} at ({k},{rem}), paper_l0={paper_l0}",
+                )
+        # Document & verify the syntactic difference between Encoding.lean and Def 8.2 p. 11 at l=0
+        self.assertNotEqual(
+            self._encode_gate(3, 2, 0, "Z", paper_l0=False),
+            self._encode_gate(3, 2, 0, "Z", paper_l0=True),
+        )
+        self.assertNotEqual(
+            self._encode_gate(3, 2, 0, "H", paper_l0=False),
+            self._encode_gate(3, 2, 0, "H", paper_l0=True),
+        )
 
-        def enc_cz(k: int, rem: int) -> list[tuple]:
-            if rem >= 1:
-                return [("negNeg", self.gray_inv(3, x + [1, 1, 0] + y), self.gray_inv(3, x + [1, 1, 1] + y))
-                        for x in self.all_bits(k) for y in self.all_bits(rem - 1)]
-            return [("negNeg", self.gray_inv(3, x + [0, 1, 1]), self.gray_inv(3, x + [1, 1, 1]))
-                    for x in self.all_bits(k - 1)]
+    def test_dn3_exhaustive_negx_hh_and_all_27_fig8_equations(self) -> None:
+        # 1. Exhaustive DnNegX check over ALL 448 triples (c, a, b) with a != b at n=3
+        for c in range(8):
+            for a in range(8):
+                for b in range(8):
+                    if a == b:
+                        continue
+                    got = self.conj_gray(3, self._dn_gen_sem(3, ("negX", c, a, b)))
+                    exp = qs.mat_mul(pa.mat_gen_neg(8, c), pa.mat_gen_X(8, a, b))
+                    self.assertEqual(got, exp, f"Dn3 negX({c},{a},{b}) mismatch!")
 
-        def enc_h(k: int, rem: int) -> list[tuple]:
-            if rem >= 1:
-                return [("HH", self.gray_inv(3, x + [0, 0] + y), self.gray_inv(3, x + [1, 0] + y),
-                         self.gray_inv(3, x + [0, 1] + y), self.gray_inv(3, x + [1, 1] + y))
-                        for x in self.all_bits(k) for y in self.all_bits(rem - 1)]
-            return [("HH", self.gray_inv(3, x + [0, 0]), self.gray_inv(3, x + [0, 1]),
-                     self.gray_inv(3, x + [1, 0]), self.gray_inv(3, x + [1, 1]))
-                    for x in self.all_bits(k - 1)]
+        # 2. Exhaustive DnHH check over ALL 3136 quadruples (a, b, c, d) with a != b, c != d at n=3
+        gb1_tuples: list[tuple[int, int, int, int]] = []
+        gb2_tuples: list[tuple[int, int, int, int]] = []
+        for a in range(8):
+            for b in range(8):
+                if a == b:
+                    continue
+                for c in range(8):
+                    for d in range(8):
+                        if c == d:
+                            continue
+                        if self.find_gray_box1(3, a, b, c, d) is not None:
+                            gb1_tuples.append((a, b, c, d))
+                        if self.find_gray_box2(3, a, b, c, d) is not None:
+                            gb2_tuples.append((a, b, c, d))
+                        got = self.conj_gray(3, self._dn_gen_sem(3, ("HH", a, b, c, d)))
+                        exp = qs.mat_mul(pa.mat_gen_H(8, a, b), pa.mat_gen_H(8, c, d))
+                        self.assertEqual(got, exp, f"DnHH({a},{b},{c},{d}) semantic mismatch!")
+        self.assertEqual(len(gb1_tuples), 6)
+        self.assertEqual(len(gb2_tuples), 6)
 
-        def enc_ch(k: int, rem: int) -> list[tuple]:
-            if rem >= 1:
-                return [("HH", self.gray_inv(3, x + [1, 0, 0] + y), self.gray_inv(3, x + [1, 1, 0] + y),
-                         self.gray_inv(3, x + [1, 0, 1] + y), self.gray_inv(3, x + [1, 1, 1] + y))
-                        for x in self.all_bits(k) for y in self.all_bits(rem - 1)]
-            return [("HH", self.gray_inv(3, x + [0, 1, 0]), self.gray_inv(3, x + [0, 1, 1]),
-                     self.gray_inv(3, x + [1, 1, 0]), self.gray_inv(3, x + [1, 1, 1]))
-                    for x in self.all_bits(k - 1)]
-
-        def enc_swap(k: int, rem: int) -> list[tuple]:
-            pa_w = [("negX", self.gray_inv(3, x + [1, 1] + y), self.gray_inv(3, x + [1, 0] + y),
-                     self.gray_inv(3, x + [1, 1] + y))
-                    for x in self.all_bits(k) for y in self.all_bits(rem)]
-            pb_w = [("negX", self.gray_inv(3, x + [0, 1] + y), self.gray_inv(3, x + [0, 1] + y),
-                     self.gray_inv(3, x + [1, 1] + y))
-                    for x in self.all_bits(k) for y in self.all_bits(rem)]
-            return enc_cz(k, rem) + pa_w + pb_w + pa_w
-
-        placements = [
-            (0, qs.Z, enc_z(0, 2)), (1, qs.Z, enc_z(1, 1)), (2, qs.Z, enc_z(2, 0)),
-            (0, qs.H, enc_h(0, 2)), (1, qs.H, enc_h(1, 1)), (2, qs.H, enc_h(2, 0)),
-            (0, qs.CZ, enc_cz(0, 1)), (1, qs.CZ, enc_cz(1, 0)),
-            (0, qs.CH, enc_ch(0, 1)), (1, qs.CH, enc_ch(1, 0)),
-            (0, qs.SWAP, enc_swap(0, 1)), (1, qs.SWAP, enc_swap(1, 0)),
-        ]
-        for k, gate, word in placements:
-            self.assertEqual(self.dn_word(3, word).sem(), qs.place(3, k, gate).sem())
-
-    def test_dn3_hh_and_lemma_8_8_eq36_to_eq46(self) -> None:
-        # Verify DnHH across Gray-box 1, Gray-box 2, generic distinct (canonSigma), and non-distinct
-        for a, b, c, d in [(0, 1, 3, 2), (0, 3, 1, 2), (0, 2, 1, 5), (0, 1, 0, 1), (0, 1, 1, 2)]:
-            got = self.conj_gray(3, self.dn_gen(3, ("HH", a, b, c, d)).sem())
-            exp = qs.mat_mul(pa.mat_gen_H(8, a, b), pa.mat_gen_H(8, c, d))
-            self.assertEqual(got, exp, f"DnHH({a},{b},{c},{d}) semantic mismatch!")
-
-        # Verify Lemma 8.8 semantic preservation for Equations (39)-(46) at n=3
-        eqs = [
+        # 3. Verify Lemma 8.8 semantic preservation for ALL 27 Figure 8 equations (20)-(46) at n=3!
+        sig35, sigp35 = self.canon_sigma_word(0, 2, 1, 5)
+        eqs: list[tuple[str, list[tuple], list[tuple]]] = [
+            ("eq20", [("negNeg", 3, 3)], []),
+            ("eq21", [("negNeg", 2, 5)], [("negNeg", 5, 2)]),
+            ("eq22", [("negNeg", 1, 4), ("negNeg", 4, 7)], [("negNeg", 1, 7)]),
+            ("eq23", [("negNeg", 2, 3)], [("negX", 2, 2, 3), ("negX", 2, 2, 3)]),
+            ("eq24", [("negX", 1, 1, 2), ("negX", 2, 2, 3), ("negX", 1, 1, 2)],
+             [("negX", 2, 2, 3), ("negX", 1, 1, 2), ("negX", 2, 2, 3)]),
+            ("eq25", [("negX", 1, 1, 4)], [("negX", 2, 1, 2), ("negX", 2, 2, 4), ("negX", 1, 1, 2)]),
+            ("eq26", [("negX", 4, 1, 4)], [("negX", 2, 1, 2), ("negX", 4, 2, 4), ("negX", 1, 1, 2)]),
+            ("eq27", [("negX", 1, 1, 5)], [("negX", 4, 4, 5), ("negX", 1, 1, 4), ("negX", 5, 4, 5)]),
+            ("eq28", [("negX", 5, 1, 5)], [("negX", 4, 4, 5), ("negX", 4, 1, 4), ("negX", 5, 4, 5)]),
+            ("eq29", [("negX", 3, 3, 4), ("negX", 4, 3, 4)], []),
+            ("eq30", [("negX", 6, 1, 4)], [("negNeg", 6, 1), ("negX", 1, 1, 4)]),
+            ("eq31", [("negNeg", 3, 6), ("negX", 2, 2, 3)], [("negX", 2, 2, 3), ("negNeg", 2, 6)]),
+            ("eq32", [("negX", 1, 1, 2), ("negX", 4, 4, 5)], [("negX", 4, 4, 5), ("negX", 1, 1, 2)]),
+            ("eq33", [("negX", 5, 2, 5)], [("negX", 5, 5, 2)]),
+            ("eq34", [("XX", 0, 3, 5, 7)], [("negX", 0, 0, 3), ("negX", 3, 5, 7)]),
+            ("eq35", [("HH", 0, 2, 1, 5)], sig35 + [("HH", 0, 1, 3, 2)] + sigp35),
             ("eq39", [("negNeg", 0, 1), ("HH", 0, 1, 3, 2)], [("HH", 0, 1, 3, 2), ("negNeg", 0, 1)]),
             ("eq40", [("negNeg", 3, 4), ("HH", 0, 1, 3, 2)], [("HH", 0, 1, 3, 2), ("negNeg", 3, 4), ("negX", 2, 2, 3)]),
             ("eq41", [("HH", 0, 1, 3, 2), ("HH", 0, 1, 3, 2)], []),
+            ("eq42_overlap", [("HH", 0, 1, 3, 4), ("HH", 3, 4, 1, 2)], [("HH", 0, 1, 1, 2)]),
+            ("eq42_same", [("HH", 0, 1, 2, 3), ("HH", 2, 3, 0, 1)], [("HH", 0, 1, 0, 1)]),
             ("eq43", [("HH", 0, 1, 3, 2), ("HH", 3, 2, 4, 5)],
              [("XX", 0, 3, 1, 2), ("HH", 3, 2, 4, 5), ("XX", 0, 3, 1, 2)]),
             ("eq44", [("XX", 0, 3, 1, 2), ("HH", 0, 1, 3, 2)], [("HH", 0, 1, 3, 2), ("XX", 0, 3, 1, 2)]),
@@ -834,10 +979,25 @@ class TestSection8EncodingDecoding(unittest.TestCase):
              [("HH", 0, 3, 1, 2), ("HH", 3, 4, 2, 5), ("negNeg", 2, 3), ("HH", 7, 6, 4, 5),
               ("HH", 3, 2, 4, 5), ("HH", 3, 4, 2, 5), ("HH", 0, 3, 1, 2), ("HH", 0, 1, 7, 6)]),
         ]
-        for label, lhs, rhs in eqs:
-            self.assertEqual(self.dn_word(3, lhs).sem(), self.dn_word(3, rhs).sem(), f"Lemma 8.8 {label} mismatch")
+        # Add ALL Gray-box 1 (eq36), ALL Gray-box 2 (eq37) under canonW1/canonW2, and ALL eq38 (a=4,5,6)
+        for a, b, c, d in gb1_tuples:
+            sig, sigp = self.canon_sigma_word(a, b, c, d)
+            eqs.append((f"eq36({a},{b},{c},{d})", [("HH", a, b, c, d)], sig + [("HH", 0, 1, 3, 2)] + sigp))
+        for a, b, c, d in gb2_tuples:
+            sig, sigp = self.canon_sigma_word(a, b, c, d)
+            eqs.append((f"eq37({a},{b},{c},{d})", [("HH", a, b, c, d)], sig + [("HH", 0, 1, 3, 2)] + sigp))
+        for a in range(4, 7):
+            eqs.append((f"eq38(a={a})", [("negX", a, a, a + 1), ("HH", 0, 1, 3, 2)],
+                        [("HH", 0, 1, 3, 2), ("negX", a, a, a + 1)]))
 
-    def test_dn4_placements_all_positions(self) -> None:
+        for label, lhs, rhs in eqs:
+            self.assertEqual(
+                self._dn_word_sem(3, lhs),
+                self._dn_word_sem(3, rhs),
+                f"Lemma 8.8 n=3 {label} mismatch",
+            )
+
+    def test_dn4_placements_and_lemma_8_6_8_8(self) -> None:
         self.assertEqual(
             self.conj_gray(4, self.mcH_0132(4).sem()),
             qs.mat_mul(pa.mat_gen_H(16, 0, 1), pa.mat_gen_H(16, 3, 2)),
@@ -876,6 +1036,30 @@ class TestSection8EncodingDecoding(unittest.TestCase):
                 self.conj_gray(4, self.place_mc1_lean(4, k, x, y, qs.mcZX(3)).sem()),
                 qs.mat_mul(pa.mat_gen_neg(16, b), pa.mat_gen_X(16, a, b)),
             )
+        # Verify Lemma 8.6 at n=4 for l=0 (both Encoding.lean and paper Def 8.2) on Z, H, CZ, CH
+        for paper_l0 in (False, True):
+            for kind, k, gate in [("Z", 3, qs.Z), ("H", 3, qs.H), ("CZ", 2, qs.CZ), ("CH", 2, qs.CH)]:
+                w = self._encode_gate(4, k, 0, kind, paper_l0=paper_l0)
+                self.assertEqual(
+                    self._dn_word_sem(4, w),
+                    qs.place(4, k, gate).sem(),
+                    f"Lemma 8.6 n=4 mismatch for {kind} at l=0, paper_l0={paper_l0}",
+                )
+        # Verify Lemma 8.8 Equations (38)-(41), (45), (46) at n=4
+        eqs4 = [
+            ("eq38(a=4)", [("negX", 4, 4, 5), ("HH", 0, 1, 3, 2)], [("HH", 0, 1, 3, 2), ("negX", 4, 4, 5)]),
+            ("eq39", [("negNeg", 0, 1), ("HH", 0, 1, 3, 2)], [("HH", 0, 1, 3, 2), ("negNeg", 0, 1)]),
+            ("eq40", [("negNeg", 3, 4), ("HH", 0, 1, 3, 2)], [("HH", 0, 1, 3, 2), ("negNeg", 3, 4), ("negX", 2, 2, 3)]),
+            ("eq41", [("HH", 0, 1, 3, 2), ("HH", 0, 1, 3, 2)], []),
+            ("eq45", [("HH", 0, 1, 7, 6), ("HH", 0, 3, 1, 2), ("HH", 0, 1, 7, 6), ("negNeg", 0, 1), ("HH", 0, 3, 1, 2)],
+             [("HH", 0, 3, 1, 2), ("negNeg", 0, 1), ("HH", 0, 1, 7, 6), ("HH", 0, 3, 1, 2), ("HH", 0, 1, 7, 6)]),
+            ("eq46", [("HH", 0, 1, 7, 6), ("HH", 0, 3, 1, 2), ("HH", 3, 4, 2, 5), ("HH", 3, 2, 4, 5),
+                      ("HH", 7, 6, 4, 5), ("negNeg", 2, 3), ("HH", 3, 4, 2, 5), ("HH", 0, 3, 1, 2)],
+             [("HH", 0, 3, 1, 2), ("HH", 3, 4, 2, 5), ("negNeg", 2, 3), ("HH", 7, 6, 4, 5),
+              ("HH", 3, 2, 4, 5), ("HH", 3, 4, 2, 5), ("HH", 0, 3, 1, 2), ("HH", 0, 1, 7, 6)]),
+        ]
+        for label, lhs, rhs in eqs4:
+            self.assertEqual(self._dn_word_sem(4, lhs), self._dn_word_sem(4, rhs), f"Lemma 8.8 n=4 {label} mismatch")
 
 
 class TestPdfPipelineSynthetic(unittest.TestCase):
@@ -969,6 +1153,199 @@ class TestPdfPipelineSynthetic(unittest.TestCase):
         reg_sw = pd.compile_pdf_subdiagram(prims_sw, (5.0, 40.0, 75.0, 80.0))
         self.assertIsNotNone(reg_sw.circ)
         self.assertEqual(reg_sw.circ.sem(), qs.SWAP.sem())
+
+    def test_parser_bugfix_regressions(self) -> None:
+        # 1. Underscore + bracket + superscript span reconstruction (`X_` + `[a,b]` + `2`)
+        spans_x2 = [
+            {"text": "X_", "bbox": (10.0, 96.0, 20.0, 104.0), "size": 10.0},
+            {"text": "[a,b]", "bbox": (20.5, 101.0, 35.0, 107.0), "size": 7.0},
+            {"text": "2", "bbox": (35.5, 92.0, 40.0, 98.0), "size": 7.0},
+        ]
+        expr_x2 = pa._reconstruct_spans_to_expr(spans_x2)
+        self.assertEqual(pa.parse_word(expr_x2), pa.parse_word("X_[a,b]^2"))
+
+        # 2. verify_equation_semantics with negative offsets (`c-1`) and multi-var offset spacing
+        eq_neg_off = pa.parse_equation("(-1)_[c-1] (-1)_[c] ≈ (-1)_[c] (-1)_[c-1]", label="(test_off)")
+        ok, _ = pa.verify_equation_semantics(eq_neg_off, N=8)
+        self.assertTrue(ok)
+        eq_auto_space = pa.parse_equation(
+            "((-1)_[a] X_[a,a+1]) ((-1)_[b] X_[b,b+1]) ≈ ((-1)_[b] X_[b,b+1]) ((-1)_[a] X_[a,a+1])",
+            label="(unlabeled_32)",
+        )
+        ok2, _ = pa.verify_equation_semantics(eq_auto_space, N=8)
+        self.assertTrue(ok2)
+
+        # 3. Sequential powers and Lemma 7.1 normal form in parse_diagram_expr
+        c_seq_pow = pd.parse_diagram_expr("(──H──)^2 (──Z──)^2")
+        self.assertEqual(c_seq_pow.sem(), qs.ID1.sem())
+        lhs_nf, rhs_nf = pd.parse_diagram_expr("──H── (──H──Z──)^8 = ──H──")
+        self.assertEqual(lhs_nf.sem(), rhs_nf.sem())
+        c_nf3 = pd.parse_diagram_expr("──H── (──H──Z──)^3")
+        exp_nf3 = qs.chain(1, [qs.H, qs.power(1, qs.chain(1, [qs.H, qs.Z]), 3)])
+        self.assertEqual(c_nf3.sem(), exp_nf3.sem())
+        for bad_expr in ("(──H──", "──H──)", "(──H──)^x"):
+            with self.assertRaises(pd.DiagramParseError):
+                pd.parse_diagram_expr(bad_expr)
+
+        # 4. Dashed vertical connector `┆` between P boxes in ASCII string diagrams
+        c_pp_dashed = pd.parse_ascii_diagram("──P──\n  ┆  \n──P──")
+        self.assertEqual(c_pp_dashed.sem(), qs.PP.sem())
+
+        # 5. Parallel PP ⊗ PP (4 P boxes in one PDF column, connected by dashed vertical segments)
+        prims_pp2 = pd.PdfPagePrimitives(
+            page_num=1, width=200.0, height=200.0,
+            segments=[
+                pd.PdfSegment(10.0, 20.0, 90.0, 20.0),
+                pd.PdfSegment(10.0, 40.0, 90.0, 40.0),
+                pd.PdfSegment(10.0, 60.0, 90.0, 60.0),
+                pd.PdfSegment(10.0, 80.0, 90.0, 80.0),
+                pd.PdfSegment(50.0, 25.0, 50.0, 35.0, dashed=True),
+                pd.PdfSegment(50.0, 65.0, 50.0, 75.0, dashed=True),
+            ],
+            rects=[
+                pd.PdfRect(45.0, 15.0, 55.0, 25.0, dashed=False),
+                pd.PdfRect(45.0, 35.0, 55.0, 45.0, dashed=False),
+                pd.PdfRect(45.0, 55.0, 55.0, 65.0, dashed=False),
+                pd.PdfRect(45.0, 75.0, 55.0, 85.0, dashed=False),
+            ],
+            texts=[
+                pd.PdfText("𝑃", 50.0, 20.0, 8.0),
+                pd.PdfText("𝑃", 50.0, 40.0, 8.0),
+                pd.PdfText("P", 50.0, 60.0, 8.0),
+                pd.PdfText("P", 50.0, 80.0, 8.0),
+            ],
+        )
+        reg_pp2 = pd.compile_pdf_subdiagram(prims_pp2, (5.0, 5.0, 95.0, 95.0))
+        self.assertIsNotNone(reg_pp2.circ)
+        self.assertEqual(reg_pp2.circ.sem(), qs.par(qs.PP, qs.PP).sem())
+
+        # 6. Box labels: `−ZX` compiles as `XZ` (=-ZX), while symbolic `(-1)^a ZX` is NOT silently compiled as `Z`
+        prims_neg_zx = pd.PdfPagePrimitives(
+            page_num=1, width=200.0, height=100.0,
+            segments=[pd.PdfSegment(10.0, 20.0, 90.0, 20.0)],
+            rects=[pd.PdfRect(40.0, 14.0, 60.0, 26.0, dashed=False)],
+            texts=[pd.PdfText("−ZX", 50.0, 20.0, 8.0)],
+        )
+        reg_neg_zx = pd.compile_pdf_subdiagram(prims_neg_zx, (5.0, 5.0, 95.0, 40.0))
+        self.assertIsNotNone(reg_neg_zx.circ)
+        self.assertEqual(reg_neg_zx.circ.sem(), qs.XZ.sem())
+
+        prims_sym_zx = pd.PdfPagePrimitives(
+            page_num=1, width=200.0, height=100.0,
+            segments=[pd.PdfSegment(10.0, 20.0, 90.0, 20.0)],
+            rects=[pd.PdfRect(35.0, 14.0, 65.0, 26.0, dashed=False)],
+            texts=[pd.PdfText("(-1)^a ZX", 50.0, 20.0, 8.0)],
+        )
+        reg_sym_zx = pd.compile_pdf_subdiagram(prims_sym_zx, (5.0, 5.0, 95.0, 40.0))
+        self.assertIsNone(reg_sym_zx.circ)
+        self.assertIn("Unsupported", reg_sym_zx.parse_note)
+
+    def test_pypdf2_end_to_end_generated_pdf_extraction(self) -> None:
+        """End-to-end test of PyPDF2 extractors (`extract_equations_from_pdf_page`,
+        `extract_pdf_primitives` including thin vertical `re`, and `extract_pdf_diagram_equations`)
+        against freshly generated in-sandbox PDFs (never skipped)."""
+        from PyPDF2 import PdfWriter
+        from PyPDF2.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+        def _make_pdf(stream_bytes: bytes, with_approx_cmap: bool = False) -> str:
+            writer = PdfWriter()
+            page = writer.add_blank_page(width=600, height=800)
+            font = DictionaryObject({
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            })
+            if with_approx_cmap:
+                cmap = DecodedStreamObject()
+                cmap.set_data(
+                    b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+                    b"1 begincodespacerange <00> <FF> endcodespacerange\n"
+                    b"1 beginbfchar <7E> <2248> endbfchar\n"
+                    b"endcmap CMapName currentdict /CMap defineresource pop end end\n"
+                )
+                font[NameObject("/ToUnicode")] = writer._add_object(cmap)
+            font_ref = writer._add_object(font)
+            page[NameObject("/Resources")] = DictionaryObject({
+                NameObject("/Font"): DictionaryObject({NameObject("/F1"): font_ref}),
+            })
+            content = DecodedStreamObject()
+            content.set_data(stream_bytes)
+            page[NameObject("/Contents")] = writer._add_object(content)
+            fd, path = tempfile.mkstemp(suffix=".pdf")
+            os.close(fd)
+            with open(path, "wb") as fh:
+                writer.write(fh)
+            return path
+
+        # Part A: Algebraic PDF equation extraction (`extract_equations_from_pdf_page`, using `~` -> `≈` CMap)
+        alg_stream = (
+            b"BT /F1 10 Tf 1 0 0 1 60 700 Tm (\\(-1\\)_[a] X_[a,b]) Tj ET\n"
+            b"BT /F1 10 Tf 1 0 0 1 155 700 Tm (~) Tj ET\n"
+            b"BT /F1 10 Tf 1 0 0 1 170 700 Tm (X_[a,b] \\(-1\\)_[b]) Tj ET\n"
+            b"BT /F1 10 Tf 1 0 0 1 255 700 Tm (\\(c1\\)) Tj ET\n"
+        )
+        pdf_alg = _make_pdf(alg_stream, with_approx_cmap=True)
+        try:
+            eqs = pa.extract_equations_from_pdf_page(pdf_alg, 1)
+            self.assertEqual(len(eqs), 1)
+            self.assertEqual(eqs[0].label, "(c1)")
+            ok, msg = pa.verify_equation_semantics(eqs[0], N=4)
+            self.assertTrue(ok, msg)
+        finally:
+            os.unlink(pdf_alg)
+
+        # Part B: Vector primitives with thin vertical `re` rectangle + Bezier circles -> CZ
+        def _circle_ops(cx: float, cy: float, r: float) -> bytes:
+            k = 0.5523 * r
+            return (
+                f"{cx + r:.2f} {cy:.2f} m "
+                f"{cx + r:.2f} {cy + k:.2f} {cx + k:.2f} {cy + r:.2f} {cx:.2f} {cy + r:.2f} c "
+                f"{cx - k:.2f} {cy + r:.2f} {cx - r:.2f} {cy + k:.2f} {cx - r:.2f} {cy:.2f} c "
+                f"{cx - r:.2f} {cy - k:.2f} {cx - k:.2f} {cy - r:.2f} {cx:.2f} {cy - r:.2f} c "
+                f"{cx + k:.2f} {cy - r:.2f} {cx + r:.2f} {cy - k:.2f} {cx + r:.2f} {cy:.2f} c f\n"
+            ).encode("ascii")
+
+        vec_stream = (
+            b"0 g\n"
+            b"20 700 m 90 700 l S\n"          # wire 0 (top-down y=100)
+            b"20 680 m 90 680 l S\n"          # wire 1 (top-down y=120)
+            b"49.8 680 0.4 20 re f\n"         # thin VERTICAL rectangle connecting y=100..120 at x=50!
+            + _circle_ops(50.0, 700.0, 1.8)
+            + _circle_ops(50.0, 680.0, 1.8)
+        )
+        pdf_vec = _make_pdf(vec_stream)
+        try:
+            prims = pd.extract_pdf_primitives(pdf_vec, 1)
+            vert_segs = [s for s in prims.segments if abs(s.x1 - s.x0) < 1.0 and abs(s.y1 - s.y0) > 10.0]
+            self.assertEqual(len(vert_segs), 1, "Thin vertical PDF `re` must emit a vertical PdfSegment!")
+            reg = pd.compile_pdf_subdiagram(prims, (10.0, 85.0, 100.0, 135.0))
+            self.assertIsNotNone(reg.circ)
+            self.assertEqual(reg.circ.sem(), qs.CZ.sem())
+        finally:
+            os.unlink(pdf_vec)
+
+        # Part C: End-to-end `extract_pdf_diagram_equations` for Axiom (1): H H = id1
+        diag_eq_stream = (
+            b"0 g\n"
+            b"80 700 m 160 700 l S\n"
+            b"95 694 12 12 re S\n"
+            b"125 694 12 12 re S\n"
+            b"BT /F1 9 Tf 1 0 0 1 99 697 Tm (H) Tj ET\n"
+            b"BT /F1 9 Tf 1 0 0 1 129 697 Tm (H) Tj ET\n"
+            b"BT /F1 9 Tf 1 0 0 1 175 697 Tm (=) Tj ET\n"
+            b"195 700 m 245 700 l S\n"
+            b"BT /F1 9 Tf 1 0 0 1 265 697 Tm (\\(1\\)) Tj ET\n"
+        )
+        pdf_deq = _make_pdf(diag_eq_stream)
+        try:
+            res = pd.extract_pdf_diagram_equations(pdf_deq, 1)
+            self.assertEqual(len(res), 1)
+            self.assertEqual(res[0]["label"], "(1)")
+            self.assertTrue(res[0]["semantic_equal"])
+            self.assertEqual(res[0]["lhs_gates"], ["H(0)", "H(0)"])
+            self.assertEqual(res[0]["rhs_gates"], ["id"])
+        finally:
+            os.unlink(pdf_deq)
 
 
 class TestLivePdfExtraction(unittest.TestCase):

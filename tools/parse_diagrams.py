@@ -210,8 +210,8 @@ def _is_wire_row(line: str) -> bool:
     stripped = line.strip()
     if not stripped:
         return False
-    # Rows consisting solely of vertical connectors `|`, `│`, `×`, `/`, `\`, spaces are inter-wire rows
-    if all(ch in " |│/\\" for ch in stripped):
+    # Rows consisting solely of vertical connectors `|`, `│`, `┆`, `┊`, `:`, `/`, `\`, spaces are inter-wire rows
+    if all(ch in " |│┆┊:/\\" for ch in stripped):
         return False
     return True
 
@@ -286,7 +286,7 @@ def parse_ascii_diagram(diagram: str) -> Circ:
                 tokens.append((i, i + 1, "SWAP"))
                 i += 1
                 continue
-            if ch in ("|", "│"):
+            if ch in ("|", "│", "┆", "┊", ":"):
                 # Vertical wire passing straight through this qubit without interacting!
                 i += 1
                 continue
@@ -335,7 +335,7 @@ def parse_ascii_diagram(diagram: str) -> Circ:
             return True
         for r in range(lo + 1, hi):
             seg = lines[r][col_s:col_e]
-            if not any(ch in "|│●•○o⊕+×x[]□" for ch in seg):
+            if not any(ch in "|│┆┊:●•○o⊕+×x[]□" for ch in seg):
                 return False
         return True
 
@@ -498,26 +498,83 @@ def _split_diagram_equation(expr: str) -> tuple[str, str] | None:
     return lhs, rhs
 
 
+def _find_matching_rparen(s: str, open_idx: int) -> int:
+    """Find the index of the ')' matching '(' at `open_idx`, or raise `DiagramParseError`."""
+    depth = 0
+    for idx in range(open_idx, len(s)):
+        if s[idx] == "(":
+            depth += 1
+        elif s[idx] == ")":
+            depth -= 1
+            if depth == 0:
+                return idx
+    raise DiagramParseError(f"Unclosed '(' in diagram expression: {s!r}")
+
+
 def _parse_single_diagram_expr(expr: str) -> Circ:
-    """Parse a single diagram expression supporting `(...)^k` powers (single-line or multi-line)."""
+    """Parse a single diagram expression supporting `(...)^k` powers and sequential composition
+    of single-line `(...)^k` factors (as well as multi-line `(<diagram>)^k` blocks)."""
     stripped = expr.strip()
     if not stripped:
         return EMPTY
 
     # Support parenthesized power `(<diagram>)^k` (including Unicode superscript exponents)
-    norm_sup = stripped
     sup_map = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
-    norm_sup = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]+", lambda m: "^" + m.group(0).translate(sup_map), norm_sup)
+    norm_sup = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]+", lambda m: "^" + m.group(0).translate(sup_map), stripped)
 
-    m = re.fullmatch(r"\((.*)\)\s*\^\s*(\d+)", norm_sup, flags=re.DOTALL)
-    if m:
-        inner_str, exp_str = m.group(1), m.group(2)
-        inner_circ = _parse_single_diagram_expr(inner_str)
-        k = int(exp_str)
-        return power(inner_circ.arity, inner_circ, k)
+    # Case 1: entire expression is a single balanced `(...)` or `(...)^k` (single-line or multi-line)
+    if norm_sup.startswith("("):
+        close_idx = _find_matching_rparen(norm_sup, 0)
+        rest = norm_sup[close_idx + 1:].strip()
+        if rest == "":
+            return _parse_single_diagram_expr(norm_sup[1:close_idx])
+        m_exp = re.fullmatch(r"\^\s*(\d+)", rest)
+        if m_exp:
+            inner_circ = _parse_single_diagram_expr(norm_sup[1:close_idx])
+            return power(inner_circ.arity, inner_circ, int(m_exp.group(1)))
 
-    # Support multi-line block with trailing `^k` after a closing `)` on the last or middle line:
-    # e.g. "(──H──\n ──Z──)^2" already handled by re.DOTALL above!
+    # Case 2: single-line sequential composition containing parenthesized / powered factors,
+    # e.g. `(──H──)^2 (──Z──)^2` or Lemma 7.1 normal form `──H── (──H──Z──)^3`
+    if "\n" not in norm_sup and ("(" in norm_sup or ")" in norm_sup):
+        factors: list[Circ] = []
+        pos = 0
+        n_len = len(norm_sup)
+        while pos < n_len:
+            while pos < n_len and norm_sup[pos].isspace():
+                pos += 1
+            if pos >= n_len:
+                break
+            if norm_sup[pos] == ")":
+                raise DiagramParseError(f"Unmatched ')' at pos {pos} in diagram expression: {norm_sup!r}")
+            if norm_sup[pos] == "(":
+                close_idx = _find_matching_rparen(norm_sup, pos)
+                inner_circ = _parse_single_diagram_expr(norm_sup[pos + 1 : close_idx])
+                pos = close_idx + 1
+                m_exp = re.match(r"\s*\^\s*(\d+)", norm_sup[pos:])
+                if m_exp:
+                    factors.append(power(inner_circ.arity, inner_circ, int(m_exp.group(1))))
+                    pos += m_exp.end()
+                elif re.match(r"\s*\^", norm_sup[pos:]):
+                    raise DiagramParseError(f"Expected integer exponent after '^' in diagram expression: {norm_sup!r}")
+                else:
+                    factors.append(inner_circ)
+            else:
+                start = pos
+                while pos < n_len and norm_sup[pos] not in "()":
+                    pos += 1
+                seg = norm_sup[start:pos].strip()
+                if seg:
+                    factors.append(parse_ascii_diagram(seg))
+        if not factors:
+            return EMPTY
+        arity = factors[0].arity
+        for f in factors[1:]:
+            if f.arity != arity:
+                raise DiagramParseError(
+                    f"Arity mismatch in sequential diagram expression: {arity} vs {f.arity}"
+                )
+        return chain(arity, factors)
+
     return parse_ascii_diagram(stripped)
 
 
@@ -695,7 +752,12 @@ def extract_pdf_primitives(pdf_path: str, page_num_1based: int) -> PdfPagePrimit
             if w > 3.0 and h > 3.0:
                 prims.rects.append(PdfRect(x0=x0, y0=y0, x1=x1, y1=y1, dashed=dashed))
             elif w > 0.5 or h > 0.5:
-                prims.segments.append(PdfSegment(x0=x0, y0=0.5 * (y0 + y1), x1=x1, y1=0.5 * (y0 + y1), dashed=dashed))
+                if h > w:
+                    xm = 0.5 * (x0 + x1)
+                    prims.segments.append(PdfSegment(x0=xm, y0=y0, x1=xm, y1=y1, dashed=dashed))
+                else:
+                    ym = 0.5 * (y0 + y1)
+                    prims.segments.append(PdfSegment(x0=x0, y0=ym, x1=x1, y1=ym, dashed=dashed))
 
         # Check for 4-segment closed axis-aligned rectangle drawn with `m l l l h`
         if not rects and not beziers and len(lines) in (3, 4) and len(moves) == 1:
@@ -875,13 +937,16 @@ def compile_pdf_subdiagram(
     ]
 
     # 3. Identify vertical control-connector lines (|dx| < 1.0, |dy| > 3.0)
-    v_segs = [
+    # Solid connectors join controlled gates; dashed vertical connectors also join P⊗P box pairs.
+    all_vsegs = [
         s for s in segs
-        if abs(s.x1 - s.x0) < 1.0 and abs(s.y1 - s.y0) > 3.0 and not s.dashed
+        if abs(s.x1 - s.x0) < 1.0 and abs(s.y1 - s.y0) > 3.0
     ]
+    v_segs = [s for s in all_vsegs if not s.dashed]
 
     # 4. Collect atomic gate features as (x_center, wire_idx, kind, y_top, y_bot)
     features: list[tuple[float, int, str, float, float]] = []
+    box_norm_map = str.maketrans({"𝐻": "H", "𝑍": "Z", "𝑋": "X", "𝑃": "P", "−": "-", "–": "-"})
 
     # Boxes -> check label text inside each rectangle (before classifying empty dashed rects as ANC)
     for r in rects:
@@ -896,14 +961,13 @@ def compile_pdf_subdiagram(
         if r.dashed and lbl == "":
             features.append((cx, w, "ANC", r.y0, r.y1))
             continue
-        if lbl in ("H", "Z", "X", "P", "ZX", "XZ"):
-            features.append((cx, w, lbl, r.y0, r.y1))
-        elif "H" in lbl:
-            features.append((cx, w, "H", r.y0, r.y1))
-        elif "P" in lbl:
-            features.append((cx, w, "P", r.y0, r.y1))
-        elif "Z" in lbl:
-            features.append((cx, w, "Z", r.y0, r.y1))
+        norm_lbl = lbl.translate(box_norm_map)
+        if norm_lbl in ("H", "Z", "X", "P", "ZX", "XZ"):
+            features.append((cx, w, norm_lbl, r.y0, r.y1))
+        elif norm_lbl == "-ZX":
+            features.append((cx, w, "XZ", r.y0, r.y1))
+        elif norm_lbl == "-XZ":
+            features.append((cx, w, "ZX", r.y0, r.y1))
         else:
             features.append((cx, w, f"BOX({lbl})", r.y0, r.y1))
 
@@ -974,6 +1038,7 @@ def compile_pdf_subdiagram(
 
             # Partition `other_feats` by vertical line connectors near `col_x`
             col_vsegs = [v for v in v_segs if abs(0.5 * (v.x0 + v.x1) - col_x) <= 5.0]
+            col_all_vsegs = [v for v in all_vsegs if abs(0.5 * (v.x0 + v.x1) - col_x) <= 5.0]
             other_feats.sort(key=lambda f: f[1])
 
             # Union-find wires connected by a vertical segment (using each feature's actual vertical box bounds!)
@@ -985,19 +1050,25 @@ def compile_pdf_subdiagram(
                     i = parent[i]
                 return i
 
+            p_indices = [idx for idx, f in enumerate(other_feats) if f[2] == "P"]
+            p_linked_by_seg = False
             for i in range(len(other_feats)):
                 for j in range(i + 1, len(other_feats)):
-                    if other_feats[i][2] == "P" and other_feats[j][2] == "P":
-                        parent[find(j)] = find(i)
-                        continue
                     # Feature i is above feature j (`other_feats` sorted by wire index)
                     upper_bot = other_feats[i][4]
                     lower_top = other_feats[j][3]
-                    for v in col_vsegs:
+                    both_p = other_feats[i][2] == "P" and other_feats[j][2] == "P"
+                    cand_vsegs = col_all_vsegs if both_p else col_vsegs
+                    for v in cand_vsegs:
                         vy0, vy1 = min(v.y0, v.y1), max(v.y0, v.y1)
                         if vy0 <= upper_bot + 2.5 and vy1 >= lower_top - 2.5:
                             parent[find(j)] = find(i)
+                            if both_p:
+                                p_linked_by_seg = True
                             break
+            # Fallback for a single column with exactly 2 P boxes whose connector line wasn't extracted
+            if len(p_indices) == 2 and not p_linked_by_seg:
+                parent[find(p_indices[1])] = find(p_indices[0])
 
             groups: dict[int, list[tuple[int, str]]] = {}
             for idx, (_, w, k, _, _) in enumerate(other_feats):

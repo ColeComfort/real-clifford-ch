@@ -471,7 +471,7 @@ def _reconstruct_spans_to_expr(spans: list[dict]) -> str:
         idx += 1
     s = "".join(out)
     # Fix cases where superscript '2' got ordered right after '[' because x0 of '2' and '[' are close
-    s = re.sub(r"\[([^\]]+)\]\^(\d+)", r"^\2[\1]", s)
+    s = re.sub(r"(_?)\[([^\]]+)\]\^(\d+)", r"^\3\1[\2]", s)
     # Normalize `(-1)[a]` vs `(-1)^2[a]`
     s = re.sub(r"\(-1\)\s*\^(\d+)\s*\[", r"(-1)^\1[", s)
     # Normalize Sigma subscripts split across multiple spans
@@ -683,6 +683,24 @@ def eval_word_matrix(word: AlgWord, N: int, env: dict[str, int]) -> Matrix:
     return acc
 
 
+def _collect_var_offsets(word: AlgWord) -> dict[str, set[int]]:
+    """Collect integer offsets used with each index variable (e.g. `c-1` -> `-1`, `a+2` -> `+2`)."""
+    offsets: dict[str, set[int]] = {}
+    for g in word.expand_to_G():
+        idx_exprs = (g.a,) if isinstance(g, GenNeg) else (g.a, g.b)
+        for expr in idx_exprs:
+            cleaned = expr.replace(" ", "")
+            if cleaned.isdigit():
+                continue
+            m = re.fullmatch(r"([a-z])([+-])(\d+)", cleaned)
+            if m:
+                v, op, d = m.group(1), m.group(2), int(m.group(3))
+                offsets.setdefault(v, set()).add(d if op == "+" else -d)
+            elif re.fullmatch(r"[a-z]", cleaned):
+                offsets.setdefault(cleaned, set()).add(0)
+    return offsets
+
+
 def verify_equation_semantics(eq: AlgEquation, N: int = 8) -> tuple[bool, str]:
     """Verify an algebraic equation on concrete valid index assignments in Fin N."""
     if eq.lhs.has_macro() or eq.rhs.has_macro():
@@ -709,8 +727,33 @@ def verify_equation_semantics(eq: AlgEquation, N: int = 8) -> tuple[bool, str]:
     elif eq.label in ("(e1)", "(e2)", "(e2*)"):
         env = {"b": 0, "c": 1}
     else:
-        # Assign distinct increasing indices 0, 1, 2, ...
-        env = {v: idx for idx, v in enumerate(vs)}
+        # Assign distinct indices respecting v - d >= 0 and avoiding v + d collisions across variables
+        offsets: dict[str, set[int]] = {}
+        for word in (eq.lhs, eq.rhs):
+            for v, offs in _collect_var_offsets(word).items():
+                offsets.setdefault(v, set()).update(offs)
+        env = {}
+        used_indices: set[int] = set()
+        for v in vs:
+            offs = offsets.get(v, {0})
+            min_v = max(0, max(-o for o in offs))
+            max_v = N - 1 - max(0, max(offs))
+            chosen = None
+            for cand in range(min_v, max_v + 1):
+                footprint = {cand + o for o in offs}
+                if footprint.isdisjoint(used_indices):
+                    chosen = cand
+                    used_indices.update(footprint)
+                    break
+            if chosen is None:
+                # Fallback if N is too small for disjoint footprints: pick smallest unused value in range
+                for cand in range(min_v, max_v + 1):
+                    if cand not in env.values():
+                        chosen = cand
+                        break
+            if chosen is None:
+                raise ValueError(f"No valid index assignment in [0, {N}) for variable {v!r} with offsets {sorted(offs)}")
+            env[v] = chosen
 
     m_lhs = eval_word_matrix(eq.lhs, N, env)
     m_rhs = eval_word_matrix(eq.rhs, N, env)
