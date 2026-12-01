@@ -340,14 +340,14 @@ def parse_ascii_diagram(diagram: str) -> Circ:
 
     def _has_vertical_link(col_s: int, col_e: int, w1: int, w2: int) -> bool:
         """Check whether there is a vertical connector (`|`, `│`, or continuous column)
-        between wire w1 and wire w2 in character columns [col_s, col_e)."""
+        between wire w1 and wire w2 strictly within character columns [col_s, col_e)."""
         lo, hi = min(wire_row_indices[w1], wire_row_indices[w2]), max(wire_row_indices[w1], wire_row_indices[w2])
         if hi == lo + 1:
             # Adjacent rows with no explicit spacer row: treat as connected if aligned in same column!
             return True
         for r in range(lo + 1, hi):
-            seg = lines[r][max(0, col_s - 1) : min(width, col_e + 1)]
-            if not any(ch in "|│●•○o⊕+×x[]" for ch in seg):
+            seg = lines[r][col_s:col_e]
+            if not any(ch in "|│●•○o⊕+×x[]□" for ch in seg):
                 return False
         return True
 
@@ -402,6 +402,9 @@ def parse_ascii_diagram(diagram: str) -> Circ:
                     gates.append(place(n, w, ZX))
                 elif k == "XZ":
                     gates.append(place(n, w, XZ))
+                elif k == "ANC":
+                    # Definition 2.4 base case #1: 0-controlled (-I) with dashed box on 1 wire
+                    gates.append(place(n, w, mcZ_anc(0)))
                 else:
                     raise DiagramParseError(f"Standalone token {k!r} on wire {w} cannot form a 1-qubit gate")
             else:
@@ -461,6 +464,93 @@ def parse_ascii_diagram(diagram: str) -> Circ:
                     raise DiagramParseError(f"Too many target boxes in component: {kinds}")
 
     return chain(n, gates)
+
+
+def _split_diagram_equation(expr: str) -> tuple[str, str] | None:
+    """Split a single-line or multi-line diagram equation `LHS = RHS` into `(lhs, rhs)` if an
+    equality sign separates two diagrams; otherwise return `None`."""
+    raw_lines = [ln.rstrip() for ln in expr.splitlines() if ln.strip()]
+    if not raw_lines:
+        return None
+    if len(raw_lines) == 1:
+        line = raw_lines[0]
+        if "=" in line:
+            parts = line.split("=")
+            if len(parts) != 2:
+                raise DiagramParseError(f"Expected a single '=' in diagram equation: {expr!r}")
+            return parts[0].strip(), parts[1].strip()
+        return None
+
+    # Multi-line case 1: a dedicated separator line containing only `=`
+    sep_rows = [idx for idx, ln in enumerate(raw_lines) if ln.strip() == "="]
+    if len(sep_rows) == 1:
+        s = sep_rows[0]
+        return "\n".join(raw_lines[:s]), "\n".join(raw_lines[s + 1:])
+    if len(sep_rows) > 1:
+        raise DiagramParseError("Multiple '=' separator lines in diagram equation")
+
+    # Multi-line case 2: side-by-side diagrams separated by a column containing `=` and spaces
+    eq_positions = [(r, ln.index("=")) for r, ln in enumerate(raw_lines) if "=" in ln]
+    if not eq_positions:
+        return None
+    if any(ln.count("=") > 1 for ln in raw_lines):
+        raise DiagramParseError("Multiple '=' signs on the same row in diagram equation")
+    eq_cols = {c for _, c in eq_positions}
+    if len(eq_cols) != 1:
+        raise DiagramParseError(f"Misaligned '=' columns in diagram equation: {eq_positions}")
+    eq_col = next(iter(eq_cols))
+    # Verify every other row has whitespace at eq_col
+    for r, ln in enumerate(raw_lines):
+        if eq_col < len(ln) and ln[eq_col] not in ("=", " "):
+            raise DiagramParseError(
+                f"Cannot split side-by-side diagram equation at col {eq_col}: row {r} has {ln[eq_col]!r}"
+            )
+    lhs = "\n".join(ln[:eq_col] for ln in raw_lines)
+    rhs = "\n".join(ln[eq_col + 1:] for ln in raw_lines)
+    return lhs, rhs
+
+
+def _parse_single_diagram_expr(expr: str) -> Circ:
+    """Parse a single diagram expression supporting `(...)^k` powers (single-line or multi-line)."""
+    stripped = expr.strip()
+    if not stripped:
+        return EMPTY
+
+    # Support parenthesized power `(<diagram>)^k` (including Unicode superscript exponents)
+    norm_sup = stripped
+    sup_map = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
+    norm_sup = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]+", lambda m: "^" + m.group(0).translate(sup_map), norm_sup)
+
+    m = re.fullmatch(r"\((.*)\)\s*\^\s*(\d+)", norm_sup, flags=re.DOTALL)
+    if m:
+        inner_str, exp_str = m.group(1), m.group(2)
+        inner_circ = _parse_single_diagram_expr(inner_str)
+        k = int(exp_str)
+        return power(inner_circ.arity, inner_circ, k)
+
+    # Support multi-line block with trailing `^k` after a closing `)` on the last or middle line:
+    # e.g. "(──H──\n ──Z──)^2" already handled by re.DOTALL above!
+    return parse_ascii_diagram(stripped)
+
+
+def parse_diagram_expr(expr: str) -> Circ | tuple[Circ, Circ]:
+    """Parse a 2D ASCII/Unicode diagram expression supporting `(...)^k` powers and `=` equations.
+
+    - If `expr` represents a circuit equation `LHS = RHS` (single-line, side-by-side, or stacked
+      with a `=` separator line), returns `(lhs_circ, rhs_circ)` and verifies they have equal arity.
+    - Otherwise returns a single `Circ` (supporting `(<diagram>)^k` repetition powers).
+    """
+    split = _split_diagram_equation(expr)
+    if split is not None:
+        lhs_s, rhs_s = split
+        lhs_c = _parse_single_diagram_expr(lhs_s)
+        rhs_c = _parse_single_diagram_expr(rhs_s)
+        if lhs_c.arity != rhs_c.arity:
+            raise DiagramParseError(
+                f"Arity mismatch in diagram equation: LHS has {lhs_c.arity} qubits, RHS has {rhs_c.arity} qubits"
+            )
+        return lhs_c, rhs_c
+    return _parse_single_diagram_expr(expr)
 
 
 # ---------------------------------------------------------------------------
@@ -558,14 +648,12 @@ def extract_pdf_primitives(pdf_path: str, page_num_1based: int) -> PdfPagePrimit
 
     page.extract_text(visitor_text=text_visitor)
 
-    # 2. Walk the raw PDF vector ContentStream for lines, rectangles, and Bezier circles
-    cs = ContentStream(page.get_contents(), reader)
+    # 2. Walk the raw PDF vector ContentStream (and nested Form XObjects) for lines, rects, Bezier circles
     ctm: tuple[float, ...] = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
     fill_gray: float = 0.0
     dashed: bool = False
     stack: list[tuple[tuple[float, ...], float, bool]] = []
 
-    # Current path accumulator: list of subpaths, each a list of ('m'|'l'|'c'|'re'|'h', pts)
     cur_path: list[tuple[str, tuple[float, ...]]] = []
     cur_pt: tuple[float, float] = (0.0, 0.0)
     start_pt: tuple[float, float] = (0.0, 0.0)
@@ -586,7 +674,6 @@ def extract_pdf_primitives(pdf_path: str, page_num_1based: int) -> PdfPagePrimit
         rects = [op for op in cur_path if op[0] == "re"]
 
         if len(beziers) == 4 and not lines and not rects:
-            # Compute bounding box of the 4 Bezier endpoints (start + 4 endpoints)
             pts: list[tuple[float, float]] = []
             if moves:
                 pts.append((moves[0][1][0], moves[0][1][1]))
@@ -620,7 +707,6 @@ def extract_pdf_primitives(pdf_path: str, page_num_1based: int) -> PdfPagePrimit
             if w > 3.0 and h > 3.0:
                 prims.rects.append(PdfRect(x0=x0, y0=y0, x1=x1, y1=y1, dashed=dashed))
             elif w > 0.5 or h > 0.5:
-                # Very thin rectangle (e.g. TeX rule / wire line)
                 prims.segments.append(PdfSegment(x0=x0, y0=0.5 * (y0 + y1), x1=x1, y1=0.5 * (y0 + y1), dashed=dashed))
 
         # Check for 4-segment closed axis-aligned rectangle drawn with `m l l l h`
@@ -643,57 +729,96 @@ def extract_pdf_primitives(pdf_path: str, page_num_1based: int) -> PdfPagePrimit
 
         cur_path = []
 
-    for operands, operator in cs.operations:
-        op = operator.decode("latin1") if isinstance(operator, bytes) else str(operator)
-        if op == "q":
-            stack.append((ctm, fill_gray, dashed))
-        elif op == "Q":
-            if stack:
-                ctm, fill_gray, dashed = stack.pop()
-        elif op == "cm" and len(operands) == 6:
-            m = tuple(float(v) for v in operands)
-            ctm = _mat_mul_2d(m, ctm)
-        elif op == "d" and len(operands) >= 1:
-            arr = operands[0]
-            dashed = len(arr) > 0 if hasattr(arr, "__len__") else False
-        elif op == "g" and len(operands) == 1:
-            fill_gray = float(operands[0])
-        elif op == "rg" and len(operands) == 3:
-            r_c, g_c, b_c = (float(v) for v in operands)
-            fill_gray = 0.299 * r_c + 0.587 * g_c + 0.114 * b_c
-        elif op == "m" and len(operands) == 2:
-            px, py = _apply_ctm(ctm, float(operands[0]), float(operands[1]))
-            cur_pt = _to_topdown(px, py)
-            start_pt = cur_pt
-            cur_path.append(("m", cur_pt))
-        elif op == "l" and len(operands) == 2:
-            px, py = _apply_ctm(ctm, float(operands[0]), float(operands[1]))
-            nxt = _to_topdown(px, py)
-            cur_path.append(("l", (cur_pt[0], cur_pt[1], nxt[0], nxt[1])))
-            cur_pt = nxt
-        elif op == "c" and len(operands) == 6:
-            p1 = _to_topdown(*_apply_ctm(ctm, float(operands[0]), float(operands[1])))
-            p2 = _to_topdown(*_apply_ctm(ctm, float(operands[2]), float(operands[3])))
-            p3 = _to_topdown(*_apply_ctm(ctm, float(operands[4]), float(operands[5])))
-            cur_path.append(("c", (p1[0], p1[1], p2[0], p2[1], p3[0], p3[1])))
-            cur_pt = p3
-        elif op == "re" and len(operands) == 4:
-            x, y, w, h = (float(v) for v in operands)
-            p0 = _to_topdown(*_apply_ctm(ctm, x, y))
-            p1 = _to_topdown(*_apply_ctm(ctm, x + w, y + h))
-            cur_path.append(("re", (p0[0], p0[1], p1[0], p1[1])))
-        elif op == "h":
-            if math.hypot(start_pt[0] - cur_pt[0], start_pt[1] - cur_pt[1]) > 0.3:
-                cur_path.append(("l", (cur_pt[0], cur_pt[1], start_pt[0], start_pt[1])))
-            cur_pt = start_pt
-        elif op in ("S", "s"):
-            _flush_path(do_stroke=True, do_fill=False)
-        elif op in ("f", "F", "f*"):
-            _flush_path(do_stroke=False, do_fill=True)
-        elif op in ("B", "B*", "b", "b*"):
-            _flush_path(do_stroke=True, do_fill=True)
-        elif op == "n":
-            cur_path = []
+    def _walk_stream(stream_obj, resources, depth: int = 0) -> None:
+        nonlocal ctm, fill_gray, dashed, cur_path, cur_pt, start_pt
+        if depth > 8 or stream_obj is None:
+            return
+        cs = ContentStream(stream_obj, reader)
+        for operands, operator in cs.operations:
+            op = operator.decode("latin1") if isinstance(operator, bytes) else str(operator)
+            if op == "q":
+                stack.append((ctm, fill_gray, dashed))
+            elif op == "Q":
+                if stack:
+                    ctm, fill_gray, dashed = stack.pop()
+            elif op == "cm" and len(operands) == 6:
+                m = tuple(float(v) for v in operands)
+                ctm = _mat_mul_2d(m, ctm)
+            elif op == "d" and len(operands) >= 1:
+                arr = operands[0]
+                dashed = len(arr) > 0 if hasattr(arr, "__len__") else False
+            elif op == "g" and len(operands) == 1:
+                fill_gray = float(operands[0])
+            elif op == "rg" and len(operands) == 3:
+                r_c, g_c, b_c = (float(v) for v in operands)
+                fill_gray = 0.299 * r_c + 0.587 * g_c + 0.114 * b_c
+            elif op == "m" and len(operands) == 2:
+                px, py = _apply_ctm(ctm, float(operands[0]), float(operands[1]))
+                cur_pt = _to_topdown(px, py)
+                start_pt = cur_pt
+                cur_path.append(("m", cur_pt))
+            elif op == "l" and len(operands) == 2:
+                px, py = _apply_ctm(ctm, float(operands[0]), float(operands[1]))
+                nxt = _to_topdown(px, py)
+                cur_path.append(("l", (cur_pt[0], cur_pt[1], nxt[0], nxt[1])))
+                cur_pt = nxt
+            elif op == "c" and len(operands) == 6:
+                p1 = _to_topdown(*_apply_ctm(ctm, float(operands[0]), float(operands[1])))
+                p2 = _to_topdown(*_apply_ctm(ctm, float(operands[2]), float(operands[3])))
+                p3 = _to_topdown(*_apply_ctm(ctm, float(operands[4]), float(operands[5])))
+                cur_path.append(("c", (p1[0], p1[1], p2[0], p2[1], p3[0], p3[1])))
+                cur_pt = p3
+            elif op == "v" and len(operands) == 4:
+                p2 = _to_topdown(*_apply_ctm(ctm, float(operands[0]), float(operands[1])))
+                p3 = _to_topdown(*_apply_ctm(ctm, float(operands[2]), float(operands[3])))
+                cur_path.append(("c", (cur_pt[0], cur_pt[1], p2[0], p2[1], p3[0], p3[1])))
+                cur_pt = p3
+            elif op == "y" and len(operands) == 4:
+                p1 = _to_topdown(*_apply_ctm(ctm, float(operands[0]), float(operands[1])))
+                p3 = _to_topdown(*_apply_ctm(ctm, float(operands[2]), float(operands[3])))
+                cur_path.append(("c", (p1[0], p1[1], p3[0], p3[1], p3[0], p3[1])))
+                cur_pt = p3
+            elif op == "re" and len(operands) == 4:
+                x, y, w, h = (float(v) for v in operands)
+                p0 = _to_topdown(*_apply_ctm(ctm, x, y))
+                p1 = _to_topdown(*_apply_ctm(ctm, x + w, y + h))
+                cur_path.append(("re", (p0[0], p0[1], p1[0], p1[1])))
+            elif op == "h":
+                if math.hypot(start_pt[0] - cur_pt[0], start_pt[1] - cur_pt[1]) > 0.3:
+                    cur_path.append(("l", (cur_pt[0], cur_pt[1], start_pt[0], start_pt[1])))
+                cur_pt = start_pt
+            elif op in ("S", "s"):
+                _flush_path(do_stroke=True, do_fill=False)
+            elif op in ("f", "F", "f*"):
+                _flush_path(do_stroke=False, do_fill=True)
+            elif op in ("B", "B*", "b", "b*"):
+                _flush_path(do_stroke=True, do_fill=True)
+            elif op == "n":
+                cur_path = []
+            elif op == "Do" and len(operands) == 1 and resources is not None:
+                xobjs = resources.get("/XObject")
+                if xobjs is not None:
+                    if hasattr(xobjs, "get_object"):
+                        xobjs = xobjs.get_object()
+                    name = str(operands[0])
+                    if name in xobjs:
+                        xobj = xobjs[name].get_object()
+                        if xobj.get("/Subtype") == "/Form":
+                            stack.append((ctm, fill_gray, dashed))
+                            if "/Matrix" in xobj:
+                                fm = tuple(float(v) for v in xobj["/Matrix"])
+                                if len(fm) == 6:
+                                    ctm = _mat_mul_2d(fm, ctm)
+                            sub_res = xobj.get("/Resources", resources)
+                            if hasattr(sub_res, "get_object"):
+                                sub_res = sub_res.get_object()
+                            _walk_stream(xobj, sub_res, depth + 1)
+                            ctm, fill_gray, dashed = stack.pop()
+
+    page_res = page.get("/Resources")
+    if hasattr(page_res, "get_object"):
+        page_res = page_res.get_object()
+    _walk_stream(page.get_contents(), page_res, depth=0)
 
     return prims
 
@@ -770,19 +895,19 @@ def compile_pdf_subdiagram(
     # 4. Collect atomic gate features as (x_center, wire_idx, kind, y_top, y_bot)
     features: list[tuple[float, int, str, float, float]] = []
 
-    # Boxes -> check label text inside each rectangle
+    # Boxes -> check label text inside each rectangle (before classifying empty dashed rects as ANC)
     for r in rects:
         cx = 0.5 * (r.x0 + r.x1)
         cy = 0.5 * (r.y0 + r.y1)
         w = _nearest_wire(cy)
-        if r.dashed:
-            features.append((cx, w, "ANC", r.y0, r.y1))
-            continue
         inside = [
             t.text for t in texts
             if (r.x0 - 3.0) <= t.x <= (r.x1 + 3.0) and (r.y0 - 3.0) <= t.y <= (r.y1 + 3.0)
         ]
         lbl = "".join(inside).replace(" ", "")
+        if r.dashed and lbl == "":
+            features.append((cx, w, "ANC", r.y0, r.y1))
+            continue
         if lbl in ("H", "Z", "X", "P", "ZX", "XZ"):
             features.append((cx, w, lbl, r.y0, r.y1))
         elif "H" in lbl:
@@ -911,6 +1036,9 @@ def compile_pdf_subdiagram(
                     elif k == "XZ":
                         gates.append(place(n, w, XZ))
                         summary.append(f"XZ({w})")
+                    elif k == "ANC":
+                        gates.append(place(n, w, mcZ_anc(0)))
+                        summary.append(f"mcZ_anc(0->{w})")
                     else:
                         raise DiagramParseError(f"Unsupported single-wire PDF feature: {k}")
                 else:

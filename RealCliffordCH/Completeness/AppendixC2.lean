@@ -20,7 +20,8 @@ theorem lemma_7_5 : Lemma7_5
 
 ## Proof Architecture
 
-1. By our unconditional proof of **Lemma A.1** (`GenG.EqvFig7.lemma_A_1` in `AppendixA2.lean`),
+1. By our unconditional proof of **Lemma A.1** (`GenG.EqvFig7.lemma_A_1` in `EquationalG.lean`,
+   re-exported by `AppendixA2.lean`),
    every relation of Figure 6 (`EqvFig6`) is derivable from the 12-axiom Figure 7 theory (`EqvFig7`).
    On `N = 4`, Axiom `(d4*)` is vacuous (`6 ≤ 4` is false), leaving ONLY 11 axioms:
    `(a1*)`, `(a2)`, `(a3)`, `(b1*)`, `(b4*)`, `(b6*)`, `(c1)`, `(c5)`, `(d2)`, `(d3*)`, `(e2*)`.

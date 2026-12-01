@@ -157,74 +157,20 @@ lemma sliceBits_length (n : ℕ) (f : Fin n → Bool) (lo hi : ℕ) :
     (sliceBits n f lo hi).length = hi - lo := by
   simp [sliceBits]
 
-/-- Computable unique bit index `j < n` where `G_n(a)` and `G_n(a + 1)` differ (Footnote 7). -/
-def grayDiffPos (n a : ℕ) (ha : a + 1 < 2 ^ n) : ℕ :=
-  let ba := grayBits n ⟨a, by omega⟩
-  let ba1 := grayBits n ⟨a + 1, ha⟩
-  match (List.finRange n).find? (fun j => ba j != ba1 j) with
-  | some j => j.val
-  | none => 0
+/-- Computable unique bit index `j < n` where `G_n(a)` and `G_n(a + 1)` differ (Footnote 7).
+Re-exported from `RealCliffordCH.Algebraic.GrayCode` (`abbrev` for definitional equality). -/
+abbrev grayDiffPos := RealCliffordCH.grayDiffPos
 
-lemma grayDiffPos_lt {n a : ℕ} (hn : 0 < n) (ha : a + 1 < 2 ^ n) :
-    grayDiffPos n a ha < n := by
-  unfold grayDiffPos
-  dsimp only
-  cases (List.finRange n).find? (fun j => grayBits n ⟨a, by omega⟩ j != grayBits n ⟨a + 1, ha⟩ j) with
-  | none => exact hn
-  | some j => exact j.isLt
+abbrev grayDiffPos_lt := @RealCliffordCH.grayDiffPos_lt
 
-/-- Subcase 1 recognizer for `D(H_[a,b] H_[c,d])`: finds `(j1, j2)` with `j1 < j2 < n` such that
-`G_n(a) = x 0 y 0 z`, `G_n(b) = x 1 y 0 z`, `G_n(c) = x 0 y 1 z`, `G_n(d) = x 1 y 1 z`. -/
-def findGrayBox1 (n : ℕ) (a b c d : Fin (2 ^ n)) : Option (ℕ × ℕ) :=
-  let ga := grayBits n a
-  let gb := grayBits n b
-  let gc := grayBits n c
-  let gd := grayBits n d
-  let pairs := (List.finRange n).flatMap fun j1 =>
-    (List.finRange n).filterMap fun j2 =>
-      if j1.val < j2.val then some (j1, j2) else none
-  match pairs.find? fun (j1, j2) =>
-    (ga j1 == false) && (ga j2 == false) &&
-    (gb j1 == true)  && (gb j2 == false) &&
-    (gc j1 == false) && (gc j2 == true)  &&
-    (gd j1 == true)  && (gd j2 == true)  &&
-    (List.finRange n).all (fun i =>
-      if i == j1 || i == j2 then true
-      else (gb i == ga i) && (gc i == ga i) && (gd i == ga i)) with
-  | some (j1, j2) => some (j1.val, j2.val)
-  | none => none
+/-- Subcase 1 recognizer for `D(H_[a,b] H_[c,d])` (re-exported from `GrayCode`). -/
+abbrev findGrayBox1 := RealCliffordCH.findGrayBox1
 
-/-- Subcase 2 recognizer for `D(H_[a,b] H_[c,d])`: finds `(j1, j2)` with `j1 < j2 < n` such that
-`G_n(a) = x 0 y 0 z`, `G_n(b) = x 0 y 1 z`, `G_n(c) = x 1 y 0 z`, `G_n(d) = x 1 y 1 z`. -/
-def findGrayBox2 (n : ℕ) (a b c d : Fin (2 ^ n)) : Option (ℕ × ℕ) :=
-  let ga := grayBits n a
-  let gb := grayBits n b
-  let gc := grayBits n c
-  let gd := grayBits n d
-  let pairs := (List.finRange n).flatMap fun j1 =>
-    (List.finRange n).filterMap fun j2 =>
-      if j1.val < j2.val then some (j1, j2) else none
-  match pairs.find? fun (j1, j2) =>
-    (ga j1 == false) && (ga j2 == false) &&
-    (gb j1 == false) && (gb j2 == true)  &&
-    (gc j1 == true)  && (gc j2 == false) &&
-    (gd j1 == true)  && (gd j2 == true)  &&
-    (List.finRange n).all (fun i =>
-      if i == j1 || i == j2 then true
-      else (gb i == ga i) && (gc i == ga i) && (gd i == ga i)) with
-  | some (j1, j2) => some (j1.val, j2.val)
-  | none => none
+/-- Subcase 2 recognizer for `D(H_[a,b] H_[c,d])` (re-exported from `GrayCode`). -/
+abbrev findGrayBox2 := RealCliffordCH.findGrayBox2
 
-/-- Return the two smallest elements `e < f` of `Fin (2^n) \ {a, b, c, d}` (used in Subcase 4
-of `D(H_[a,b] H_[c,d])` when `|{a, b, c, d}| < 4`; guaranteed to exist since `2^n ≥ 8`). -/
-def twoSmallestOutside (n : ℕ) (hn : 3 ≤ n) (a b c d : Fin (2 ^ n)) :
-    Fin (2 ^ n) × Fin (2 ^ n) :=
-  let avail := (List.finRange (2 ^ n)).filter fun x =>
-    x != a && x != b && x != c && x != d
-  let h8 : 8 ≤ 2 ^ n := eight_le_two_pow hn
-  match avail with
-  | e :: f :: _ => (e, f)
-  | _ => (⟨0, by omega⟩, ⟨1, by omega⟩)
+/-- Two smallest elements `e < f` of `Fin (2^n) \ {a, b, c, d}` (re-exported from `GrayCode`). -/
+abbrev twoSmallestOutside := RealCliffordCH.twoSmallestOutside
 
 /-! ### Definition 8.3: Decoding Each of the 4 Generator Families of `𝒫_{2^n}` (`n ≥ 3`) -/
 

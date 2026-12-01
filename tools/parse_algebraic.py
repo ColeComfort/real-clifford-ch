@@ -118,6 +118,8 @@ class AlgWord:
                 vs.update(AlgWord((it.first, it.second)).free_vars())
             elif isinstance(it, PowExpr):
                 vs.update(AlgWord(it.items).free_vars())
+            elif isinstance(it, MacroSym):
+                vs.update(_extract_vars(it.subscript))
         return vs
 
     def __str__(self) -> str:
@@ -147,14 +149,23 @@ def _extract_vars(expr: str) -> set[str]:
 _UNICODE_MAP = {
     "𝑎": "a", "𝑏": "b", "𝑐": "c", "𝑑": "d", "𝑒": "e", "𝑓": "f",
     "𝑔": "g", "ℎ": "h", "𝑖": "i", "𝑗": "j", "𝑘": "k", "𝑙": "l",
-    "𝑚": "m", "𝑛": "n", "𝑝": "p", "𝑞": "q", "𝑟": "r", "𝑠": "s",
+    "𝑚": "m", "𝑛": "n", "𝑜": "o", "𝑝": "p", "𝑞": "q", "𝑟": "r", "𝑠": "s",
     "𝑡": "t", "𝑢": "u", "𝑣": "v", "𝑤": "w", "𝑥": "x", "𝑦": "y", "𝑧": "z",
     "𝑋": "X", "𝐻": "H", "𝑊": "W", "𝒲": "W", "Σ": "Sigma", "𝜀": "eps", "ϵ": "eps", "ε": "eps",
-    "−": "-", "–": "-", "′": "'", "◦": " ", "·": " ", "⋅": " ",
+    "−": "-", "–": "-", "′": "'", "◦": " ", "∘": " ", "·": " ", "⋅": " ",
 }
+
+_SUPERSCRIPT_MAP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
+_SUBSCRIPT_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+_INDEX_ATOM_RE = re.compile(r"^(?:\d+|[a-z](?:[+-]\d+)?)$")
 
 
 def normalize_math_text(s: str) -> str:
+    # Convert Unicode superscript digit runs (e.g., `²`, `¹²`) into `^2`, `^12`
+    s = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]+", lambda m: "^" + m.group(0).translate(_SUPERSCRIPT_MAP), s)
+    # Convert Unicode subscript digit runs (e.g., `W₁`) into `_1` when following a letter/prime
+    s = re.sub(r"(?<=[A-Za-z'𝑊𝒲Σ])([₀₁₂₃₄₅₆₇₈₉]+)", lambda m: "_" + m.group(1).translate(_SUBSCRIPT_MAP), s)
+    s = s.translate(_SUBSCRIPT_MAP)
     out = []
     for ch in s:
         if ch in _UNICODE_MAP:
@@ -166,6 +177,12 @@ def normalize_math_text(s: str) -> str:
     return text
 
 
+def _validate_index(idx: str, raw: str) -> str:
+    if not idx or not _INDEX_ATOM_RE.fullmatch(idx):
+        raise ValueError(f"Invalid index expression {idx!r} in {raw!r}")
+    return idx
+
+
 class AlgParser:
     """Recursive-descent parser for algebraic words over G_N* and P_N*."""
 
@@ -175,7 +192,7 @@ class AlgParser:
         self.n = len(self.s)
 
     def _skip_ws(self) -> None:
-        while self.i < self.n and self.s[self.i] in " \t\n.,;":
+        while self.i < self.n and self.s[self.i] in " \t\r\n":
             self.i += 1
 
     def _peek(self, k: int = 0) -> str:
@@ -190,26 +207,47 @@ class AlgParser:
         if self._peek() == "_":
             self.i += 1
             self._skip_ws()
-        assert self._peek() == "[", f"Expected '[' at {self.i} in {self.s!r}"
+        if self._peek() != "[":
+            raise ValueError(f"Expected '[' at {self.i} in {self.s!r}")
         self.i += 1
         start = self.i
         while self.i < self.n and self.s[self.i] != "]":
             self.i += 1
-        assert self._peek() == "]", f"Unclosed '[' in {self.s!r}"
+        if self._peek() != "]":
+            raise ValueError(f"Unclosed '[' in {self.s!r}")
         content = self.s[start:self.i].replace(" ", "")
         self.i += 1
         return content
 
     def _read_opt_exp(self) -> int | None:
+        saved = self.i
         self._skip_ws()
         if self._peek() == "^":
             self.i += 1
             self._skip_ws()
             m = re.match(r"\d+", self.s[self.i:])
-            assert m, f"Expected exponent after '^' at {self.i} in {self.s!r}"
+            if not m:
+                raise ValueError(f"Expected exponent after '^' at {self.i} in {self.s!r}")
             self.i += len(m.group(0))
             return int(m.group(0))
+        self.i = saved
         return None
+
+    def _read_macro_sub(self) -> str:
+        sub = ""
+        if self._peek() == "_":
+            self.i += 1
+            m = re.match(r"\{([^}]+)\}|([a-z0-9,]+)", self.s[self.i:])
+            if not m:
+                raise ValueError(f"Expected macro subscript after '_' at {self.i} in {self.s!r}")
+            sub = (m.group(1) or m.group(2)).replace(" ", "")
+            self.i += len(m.group(0))
+        else:
+            m = re.match(r"(\d+)", self.s[self.i:])
+            if m:
+                sub = m.group(1)
+                self.i += len(m.group(0))
+        return sub
 
     def parse_word(self, stop_at_rparen: bool = False) -> AlgWord:
         items: list[AlgItem] = []
@@ -219,13 +257,13 @@ class AlgParser:
                 break
             if stop_at_rparen and self._peek() == ")":
                 break
-            if self._startswith("eps"):
+            if self._startswith("eps") and (self.i + 3 >= self.n or not self.s[self.i + 3].isalnum()):
                 self.i += 3
                 continue
             if self._startswith("(-1)"):
                 self.i += 4
                 exp = self._read_opt_exp()
-                br = self._read_bracket()
+                br = _validate_index(self._read_bracket(), self.s)
                 if exp is None:
                     exp = self._read_opt_exp()
                 g = GenNeg(br)
@@ -239,8 +277,13 @@ class AlgParser:
                 if exp is None:
                     exp = self._read_opt_exp()
                 parts = br.split(",")
-                assert len(parts) == 2, f"Expected 2 indices in [{br}] of {self.s!r}"
-                g = GenX(parts[0], parts[1]) if kind == "X" else GenH(parts[0], parts[1])
+                if len(parts) != 2:
+                    raise ValueError(f"Expected 2 indices in [{br}] of {self.s!r}")
+                a = _validate_index(parts[0], self.s)
+                b = _validate_index(parts[1], self.s)
+                if a == b:
+                    raise ValueError(f"Generator {kind}_[{a},{b}] requires distinct indices in {self.s!r}")
+                g = GenX(a, b) if kind == "X" else GenH(a, b)
                 items.append(PowExpr((g,), exp) if exp is not None else g)
                 continue
             if self._startswith("Sigma"):
@@ -249,31 +292,28 @@ class AlgParser:
                 if self._peek() == "'":
                     prime = "'"
                     self.i += 1
-                sub = ""
-                if self._peek() == "_":
-                    self.i += 1
-                    m = re.match(r"\{([^}]+)\}|([a-z0-9,]+)", self.s[self.i:])
-                    if m:
-                        sub = m.group(1) or m.group(2)
-                        self.i += len(m.group(0))
-                items.append(MacroSym("Sigma" + prime, sub))
+                exp = self._read_opt_exp()
+                sub = self._read_macro_sub()
+                if exp is None:
+                    exp = self._read_opt_exp()
+                m = MacroSym("Sigma" + prime, sub)
+                items.append(PowExpr((m,), exp) if exp is not None else m)
                 continue
             if self._peek() == "W":
                 self.i += 1
-                sub = ""
-                if self._peek() == "_":
-                    self.i += 1
-                m = re.match(r"\d+", self.s[self.i:])
-                if m:
-                    sub = m.group(0)
-                    self.i += len(m.group(0))
-                items.append(MacroSym("W", sub))
+                exp = self._read_opt_exp()
+                sub = self._read_macro_sub()
+                if exp is None:
+                    exp = self._read_opt_exp()
+                m = MacroSym("W", sub)
+                items.append(PowExpr((m,), exp) if exp is not None else m)
                 continue
             if self._peek() == "(":
                 self.i += 1
                 inner = self.parse_word(stop_at_rparen=True)
                 self._skip_ws()
-                assert self._peek() == ")", f"Expected ')' at {self.i} in {self.s!r}"
+                if self._peek() != ")":
+                    raise ValueError(f"Expected ')' at {self.i} in {self.s!r}")
                 self.i += 1
                 exp = self._read_opt_exp()
                 if exp is not None:
@@ -298,6 +338,93 @@ def parse_word(s: str) -> AlgWord:
     if p.i != p.n:
         raise ValueError(f"Unparsed trailing text {p.s[p.i:]!r} in {s!r}")
     return w
+
+
+def parse_equation(s: str, label: str = "", page: int = 0, condition: str = "") -> AlgEquation:
+    """Parse an algebraic equation string `lhs ≈ rhs` or `lhs = rhs`."""
+    for sep in ("≈", "="):
+        if sep in s:
+            parts = s.split(sep)
+            if len(parts) != 2:
+                raise ValueError(f"Expected exactly one {sep!r} in equation {s!r}")
+            lhs_w = parse_word(parts[0])
+            rhs_w = parse_word(parts[1])
+            return AlgEquation(label, lhs_w, rhs_w, page, s.strip(), condition)
+    raise ValueError(f"No '≈' or '=' separator found in equation {s!r}")
+
+
+def _lean_idx(expr: str) -> str:
+    m = re.fullmatch(r"([a-z])([+-])(\d+)", expr)
+    if m:
+        return f"({m.group(1)} {m.group(2)} {m.group(3)})"
+    return expr
+
+
+def _lean_ne_proof(a: str, b: str) -> str:
+    if a.isdigit() and b.isdigit():
+        return "(by decide)"
+    return "_"
+
+
+def _lean_gen_G(g: GenNeg | GenX | GenH) -> str:
+    if isinstance(g, GenNeg):
+        return f".neg {_lean_idx(g.a)}"
+    if isinstance(g, GenX):
+        return f".X {_lean_idx(g.a)} {_lean_idx(g.b)} {_lean_ne_proof(g.a, g.b)}"
+    if isinstance(g, GenH):
+        return f".H {_lean_idx(g.a)} {_lean_idx(g.b)} {_lean_ne_proof(g.a, g.b)}"
+    raise TypeError(f"Unexpected generator {g}")
+
+
+def _lean_gen_P(g1: GenNeg | GenX | GenH, g2: GenNeg | GenX | GenH) -> str:
+    if isinstance(g1, GenNeg) and isinstance(g2, GenNeg):
+        return f".negNeg {_lean_idx(g1.a)} {_lean_idx(g2.a)}"
+    if isinstance(g1, GenNeg) and isinstance(g2, GenX):
+        return f".negX {_lean_idx(g1.a)} {_lean_idx(g2.a)} {_lean_idx(g2.b)} {_lean_ne_proof(g2.a, g2.b)}"
+    if isinstance(g1, GenX) and isinstance(g2, GenX):
+        return (
+            f".XX {_lean_idx(g1.a)} {_lean_idx(g1.b)} {_lean_idx(g2.a)} {_lean_idx(g2.b)} "
+            f"{_lean_ne_proof(g1.a, g1.b)} {_lean_ne_proof(g2.a, g2.b)}"
+        )
+    if isinstance(g1, GenH) and isinstance(g2, GenH):
+        return (
+            f".HH {_lean_idx(g1.a)} {_lean_idx(g1.b)} {_lean_idx(g2.a)} {_lean_idx(g2.b)} "
+            f"{_lean_ne_proof(g1.a, g1.b)} {_lean_ne_proof(g2.a, g2.b)}"
+        )
+    raise ValueError(f"Pair ({g1} {g2}) is not a generator of P_N")
+
+
+def _expand_items_to_P_lean(items: Sequence[AlgItem], allow_bare_pair: bool = False) -> list[str]:
+    if (
+        allow_bare_pair
+        and len(items) == 2
+        and isinstance(items[0], (GenNeg, GenX, GenH))
+        and isinstance(items[1], (GenNeg, GenX, GenH))
+    ):
+        return [_lean_gen_P(items[0], items[1])]
+    out: list[str] = []
+    for it in items:
+        if isinstance(it, PairExpr):
+            out.append(_lean_gen_P(it.first, it.second))
+        elif isinstance(it, PowExpr):
+            sub = _expand_items_to_P_lean(it.items, allow_bare_pair=True)
+            out.extend(sub * it.exp)
+        else:
+            raise ValueError(f"Item {it} is not a grouped P_N generator")
+    return out
+
+
+def word_to_lean(word: AlgWord, algebra: str = "G") -> str:
+    """Emit a Lean 4 `WordG N` (if `algebra='G'`) or `WordP N` (if `algebra='P'`) term."""
+    if word.has_macro():
+        raise ValueError(f"Cannot emit concrete Lean term for word containing macros: {word}")
+    if algebra == "G":
+        gens = word.expand_to_G()
+        return "[" + ", ".join(_lean_gen_G(g) for g in gens) + "]"
+    if algebra == "P":
+        out = _expand_items_to_P_lean(word.items, allow_bare_pair=False)
+        return "[" + ", ".join(out) + "]"
+    raise ValueError(f"Unknown algebra {algebra!r} (expected 'G' or 'P')")
 
 
 # ---------------------------------------------------------------------------
@@ -490,6 +617,8 @@ def extract_equations_from_pdf_page(pdf_path: str, page_num_1based: int) -> list
 # ---------------------------------------------------------------------------
 
 def mat_gen_neg(N: int, a: int) -> Matrix:
+    if not (0 <= a < N):
+        raise ValueError(f"Index {a} out of range [0, {N})")
     return tuple(
         tuple((NEG_ONE if i == a else ONE) if i == j else ZERO for j in range(N))
         for i in range(N)
@@ -497,7 +626,10 @@ def mat_gen_neg(N: int, a: int) -> Matrix:
 
 
 def mat_gen_X(N: int, a: int, b: int) -> Matrix:
-    assert a != b
+    if not (0 <= a < N and 0 <= b < N):
+        raise ValueError(f"Indices ({a}, {b}) out of range [0, {N})")
+    if a == b:
+        raise ValueError(f"X_[{a},{b}] requires distinct indices")
     rows = [[ZERO] * N for _ in range(N)]
     for i in range(N):
         if i == a:
@@ -510,7 +642,10 @@ def mat_gen_X(N: int, a: int, b: int) -> Matrix:
 
 
 def mat_gen_H(N: int, a: int, b: int) -> Matrix:
-    assert a != b
+    if not (0 <= a < N and 0 <= b < N):
+        raise ValueError(f"Indices ({a}, {b}) out of range [0, {N})")
+    if a == b:
+        raise ValueError(f"H_[{a},{b}] requires distinct indices")
     rows = [[ZERO] * N for _ in range(N)]
     for i in range(N):
         if i == a:

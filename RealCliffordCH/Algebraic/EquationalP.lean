@@ -841,9 +841,8 @@ lemma evalWordP_block_eq {k N : ℕ} (hk : k ≤ N) (w1 w2 : WordP k)
   simp only [evalWordP, GenP.evalWord, embed_liftGenP]
   exact evalWord_block_eq hk _ _ h
 
-lemma eight_le_two_pow {n : ℕ} (hn : 3 ≤ n) : 8 ≤ 2 ^ n := by
-  calc 8 = 2 ^ 3 := by norm_num
-       _ ≤ 2 ^ n := Nat.pow_le_pow_right (by norm_num) hn
+abbrev eight_le_two_pow {n : ℕ} (hn : 3 ≤ n) : 8 ≤ 2 ^ n :=
+  RealCliffordCH.eight_le_two_pow hn
 
 /-- The standard generator `(H_[0,1] H_[3,2])` lifted into `𝒫_{2^n}` for `n ≥ 3`. -/
 def genH0132 {n : ℕ} (hn : 3 ≤ n) : GenP (2 ^ n) :=
@@ -887,10 +886,17 @@ def eq46Rhs8 : WordP 8 :=
    .HH 0 3 1 2 (by decide) (by decide), .HH 0 1 7 6 (by decide) (by decide)]
 
 /-- The macro words `Σ_{a,b,c,d}`, `Σ'_{a,b,c,d}` (Definition 8.3 & Appendix E.1) and
-`W_1`, `W_2` (Equations (36)–(37) & Appendix A.4.1), together with their semantic properties. -/
+`W_1`, `W_2` (Equations (36)–(37) & Appendix A.4.1), together with their exact structural and
+semantic invariants:
+- `sigma_no_HH` / `sigma'_no_HH`: neither `Σ_{a,b,c,d}` nor `Σ'_{a,b,c,d}` contains any `(H H)`
+  generator (required by Definition 8.3, p. 12, for `DnNoHH` to be semantically faithful!),
+- `W1_sound` / `W2_sound`: scoped strictly to Gray-box 1 / Gray-box 2 tuples matching Figure 8
+  caption (p. 9) and Appendix A.4.1. -/
 structure Fig8Macros (n : ℕ) (hn : 3 ≤ n) where
   sigma : (a b c d : Fin (2 ^ n)) → WordP (2 ^ n)
   sigma' : (a b c d : Fin (2 ^ n)) → WordP (2 ^ n)
+  sigma_no_HH : ∀ a b c d : Fin (2 ^ n), ∀ g ∈ sigma a b c d, g.isHH = false
+  sigma'_no_HH : ∀ a b c d : Fin (2 ^ n), ∀ g ∈ sigma' a b c d, g.isHH = false
   sigma_sound : ∀ a b c d : Fin (2 ^ n),
     ∀ (hab : a ≠ b) (_hac : a ≠ c) (_had : a ≠ d) (_hbc : b ≠ c) (_hbd : b ≠ d) (hcd : c ≠ d),
     evalWordP (sigma a b c d ++ [genH0132 hn] ++ sigma' a b c d) =
@@ -898,12 +904,15 @@ structure Fig8Macros (n : ℕ) (hn : 3 ≤ n) where
   W1 : (a b c d : Fin (2 ^ n)) → WordP (2 ^ n)
   W2 : (a b c d : Fin (2 ^ n)) → WordP (2 ^ n)
   W1_sound : ∀ a b c d : Fin (2 ^ n), ∀ (hab : a ≠ b) (hcd : c ≠ d),
+    (findGrayBox1 n a b c d).isSome = true →
     evalWordP (W1 a b c d) = evalWordP [.HH a b c d hab hcd]
   W2_sound : ∀ a b c d : Fin (2 ^ n), ∀ (hab : a ≠ b) (hcd : c ≠ d),
+    (findGrayBox2 n a b c d).isSome = true →
     evalWordP (W2 a b c d) = evalWordP [.HH a b c d hab hcd]
 
 /-- **Figure 8 Equational Theory (`EqvFig8`)** on `𝒫_{2^n}^*` for `n ≥ 3` (`N = 2^n ≥ 8`):
-all 27 equation schemas `(20)–(46)` from Figure 8 (page 9). -/
+all 27 equation schemas `(20)–(46)` from Figure 8 (page 9), with ALL Figure 8 caption side
+conditions enforced on `(35)`, `(36)`, `(37)`, and `(42)`. -/
 inductive EqvFig8 {n : ℕ} (hn : 3 ≤ n) (M : Fig8Macros n hn) :
     WordP (2 ^ n) → WordP (2 ^ n) → Prop where
   | refl (w : WordP (2 ^ n)) : EqvFig8 hn M w w
@@ -972,13 +981,19 @@ inductive EqvFig8 {n : ℕ} (hn : 3 ≤ n) (M : Fig8Macros n hn) :
       EqvFig8 hn M [.negX b a b hab] [.negX b b a hab.symm]
   | eq34 (a b c d : Fin (2 ^ n)) (hab : a ≠ b) (hcd : c ≠ d) :
       EqvFig8 hn M [.XX a b c d hab hcd] [.negX a a b hab, .negX b c d hcd]
+  -- (35): distinct a, b, c, d NOT in Gray-box 1 or Gray-box 2 (Figure 8 caption, p. 9)
   | eq35 (a b c d : Fin (2 ^ n)) (hab : a ≠ b) (hac : a ≠ c) (had : a ≠ d)
-      (hbc : b ≠ c) (hbd : b ≠ d) (hcd : c ≠ d) :
+      (hbc : b ≠ c) (hbd : b ≠ d) (hcd : c ≠ d)
+      (hgb1 : findGrayBox1 n a b c d = none) (hgb2 : findGrayBox2 n a b c d = none) :
       EqvFig8 hn M [.HH a b c d hab hcd]
         (M.sigma a b c d ++ [genH0132 hn] ++ M.sigma' a b c d)
-  | eq36 (a b c d : Fin (2 ^ n)) (hab : a ≠ b) (hcd : c ≠ d) :
+  -- (36): Gray-box 1 tuples only (Figure 8 caption, p. 9)
+  | eq36 (a b c d : Fin (2 ^ n)) (hab : a ≠ b) (hcd : c ≠ d)
+      (hgb1 : (findGrayBox1 n a b c d).isSome = true) :
       EqvFig8 hn M [.HH a b c d hab hcd] (M.W1 a b c d)
-  | eq37 (a b c d : Fin (2 ^ n)) (hab : a ≠ b) (hcd : c ≠ d) :
+  -- (37): Gray-box 2 tuples only (Figure 8 caption, p. 9)
+  | eq37 (a b c d : Fin (2 ^ n)) (hab : a ≠ b) (hcd : c ≠ d)
+      (hgb2 : (findGrayBox2 n a b c d).isSome = true) :
       EqvFig8 hn M [.HH a b c d hab hcd] (M.W2 a b c d)
   | eq38 (a : ℕ) (ha4 : 4 ≤ a) (ha : a + 1 < 2 ^ n) :
       EqvFig8 hn M
@@ -989,7 +1004,10 @@ inductive EqvFig8 {n : ℕ} (hn : 3 ≤ n) (M : Fig8Macros n hn) :
   | eq40 : EqvFig8 hn M (eq40Lhs8.map (liftGenP (eight_le_two_pow hn)))
                         (eq40Rhs8.map (liftGenP (eight_le_two_pow hn)))
   | eq41 : EqvFig8 hn M (eq41Lhs8.map (liftGenP (eight_le_two_pow hn))) []
-  | eq42 (a b c d e f : Fin (2 ^ n)) (hab : a ≠ b) (hcd : c ≠ d) (hef : e ≠ f) :
+  -- (42): |{a,b,c,d}| ≤ 3 and (e, f) are the two smallest elements outside {a,b,c,d} (Figure 8 caption, p. 9)
+  | eq42 (a b c d e f : Fin (2 ^ n)) (hab : a ≠ b) (hcd : c ≠ d) (hef : e ≠ f)
+      (hndist : ¬ (a ≠ c ∧ a ≠ d ∧ b ≠ c ∧ b ≠ d))
+      (hef_eq : (e, f) = twoSmallestOutside n hn a b c d) :
       EqvFig8 hn M [.HH a b e f hab hef, .HH e f c d hef hcd] [.HH a b c d hab hcd]
   | eq43 : EqvFig8 hn M (eq43Lhs8.map (liftGenP (eight_le_two_pow hn)))
                         (eq43Rhs8.map (liftGenP (eight_le_two_pow hn)))
@@ -1227,10 +1245,10 @@ theorem EqvFig8.sound {n : ℕ} {hn : 3 ≤ n} {M : Fig8Macros n hn} {w1 w2 : Wo
     · by_cases h2 : i = b
       · subst h2; simp [hab, hab.symm]
       · simp [h1, h2]
-  | eq35 a b c d hab hac had hbc hbd hcd =>
+  | eq35 a b c d hab hac had hbc hbd hcd _ _ =>
     exact (M.sigma_sound a b c d hab hac had hbc hbd hcd).symm
-  | eq36 a b c d hab hcd => exact (M.W1_sound a b c d hab hcd).symm
-  | eq37 a b c d hab hcd => exact (M.W2_sound a b c d hab hcd).symm
+  | eq36 a b c d hab hcd hgb1 => exact (M.W1_sound a b c d hab hcd hgb1).symm
+  | eq37 a b c d hab hcd hgb2 => exact (M.W2_sound a b c d hab hcd hgb2).symm
   | eq38 a ha4 ha =>
     apply Matrix.ext; intro i j
     simp only [mkNegX, genH0132, liftGenP, evalWordP, GenP.evalWord, GenP.embed_cons, GenP.embed_nil,
@@ -1283,7 +1301,7 @@ theorem EqvFig8.sound {n : ℕ} {hn : 3 ≤ n} {M : Fig8Macros n hn} {w1 w2 : Wo
   | eq39 => exact evalWordP_block_eq (eight_le_two_pow hn) eq39Lhs8 eq39Rhs8 sound_eq39_8
   | eq40 => exact evalWordP_block_eq (eight_le_two_pow hn) eq40Lhs8 eq40Rhs8 sound_eq40_8
   | eq41 => simpa using evalWordP_block_eq (eight_le_two_pow hn) eq41Lhs8 [] sound_eq41_8
-  | eq42 a b c d e f hab hcd hef =>
+  | eq42 a b c d e f hab hcd hef _ _ =>
     simp only [evalWordP, GenP.evalWord, GenP.embed_cons, GenP.embed_nil, GenP.toWordG, List.append_nil,
       List.cons_append, List.nil_append, GenG.evalWord, Matrix.mul_one]
     have hsq : (GenG.H e f hef).toMat * (GenG.H e f hef).toMat = 1 := by

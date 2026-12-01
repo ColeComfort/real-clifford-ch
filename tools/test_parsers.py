@@ -202,6 +202,9 @@ class TestDiagramParser(unittest.TestCase):
             ("(14)",
              "─────●─────●──\n     │     │  \n──●──│──●──│──\n  │  │  │  │  \n──H──●──H──●──",
              "──●─────●─────\n  │     │     \n──│──●──│──●──\n  │  │  │  │  \n──H──●──H──●──"),
+            ("(15)",
+             "─────●─────●─────●─────●──\n     │     │     │     │  \n──●──│──●──│──●──│──●──│──\n  │  │  │  │  │  │  │  │  \n──H──●──H──●──H──●──H──●──",
+             "──●──\n  │  \n──●──\n     \n─────"),
             ("(16)",
              "──○─────●─────\n  │     │     \n──│──●──│──●──\n  │  │  │  │  \n──●──H──●──H──",
              "─────●─────○──\n     │     │  \n──●──│──●──│──\n  │  │  │  │  \n──H──●──H──●──"),
@@ -220,6 +223,11 @@ class TestDiagramParser(unittest.TestCase):
             cr = pd.parse_ascii_diagram(rhs_d)
             self.assertEqual(cl.arity, cr.arity, f"Arity mismatch in {label}")
             self.assertEqual(cl.sem(), cr.sem(), f"2D diagram axiom {label} semantic mismatch!")
+
+        # Also verify Figure 4 Axiom (3): (──H──Z──)^8 = ──── via parse_diagram_expr
+        lhs3, rhs3 = pd.parse_diagram_expr("(──H──Z──)^8 = ────")
+        self.assertEqual(lhs3.arity, 1)
+        self.assertEqual(lhs3.sem(), rhs3.sem(), "2D diagram axiom (3) semantic mismatch!")
 
     def test_multi_controlled_zx_xz_h_and_nonadjacent(self) -> None:
         # 4-qubit multi-controlled H with white control on wire 1 and dashed ancilla on wire 3
@@ -245,6 +253,169 @@ class TestDiagramParser(unittest.TestCase):
         cnot_up_d = pd.parse_ascii_diagram("──⊕──\n  │  \n──●──")
         self.assertEqual(cnot_up_d.sem(), qs.CNOT_UP.sem())
 
+        # Definition 2.4 base case #1: standalone dashed box `──[ ]──` / `──□──` = mcZ_anc(0) = -I
+        for sym in ("──[ ]──", "──□──"):
+            c0 = pd.parse_ascii_diagram(sym)
+            self.assertEqual(c0.arity, 1)
+            self.assertEqual(c0.sem(), qs.mcZ_anc(0).sem())
+
+    def test_adjacent_column_no_connector_stealing(self) -> None:
+        # Regression test: adjacent columns with zero separating dashes must NOT steal vertical `│`!
+        diag3 = "\n".join([
+            "──●H──",
+            "  │   ",
+            "──●●──",
+            "   │  ",
+            "───●──",
+        ])
+        c3 = pd.parse_ascii_diagram(diag3)
+        exp3 = qs.chain(3, [qs.place(3, 0, qs.CZ), qs.place(3, 0, qs.H), qs.place(3, 1, qs.CZ)])
+        self.assertEqual(c3.sem(), exp3.sem())
+
+        # On 4 wires, stealing would previously silently compile mcH_anc(2) instead of H ⊗ CZ!
+        diag4 = "\n".join([
+            "──●H──",
+            "  │   ",
+            "──●●──",
+            "   │  ",
+            "───●──",
+            "      ",
+            "──────",
+        ])
+        c4 = pd.parse_ascii_diagram(diag4)
+        exp4 = qs.chain(4, [qs.place(4, 0, qs.CZ), qs.place(4, 0, qs.H), qs.place(4, 1, qs.CZ)])
+        self.assertEqual(c4.sem(), exp4.sem())
+
+    def test_parse_diagram_expr_equations_and_powers(self) -> None:
+        # Single-line power & Unicode superscript
+        c_pow = pd.parse_diagram_expr("(──H──Z──)⁸")
+        self.assertEqual(c_pow.sem(), qs.id_n(1).sem())
+
+        # Side-by-side 2D equation
+        lhs, rhs = pd.parse_diagram_expr(
+            "──●──●──   ─────\n"
+            "  │  │   =      \n"
+            "──H──H──   ─────"
+        )
+        self.assertEqual(lhs.arity, 2)
+        self.assertEqual(lhs.sem(), rhs.sem())
+
+        # Stacked 2D equation with dedicated `=` separator line
+        lhs2, rhs2 = pd.parse_diagram_expr(
+            "──○──●──\n  │  │  \n──●──●──\n=\n────────\n──Z─────"
+        )
+        self.assertEqual(lhs2.arity, 2)
+        self.assertEqual(lhs2.sem(), rhs2.sem())
+
+        # Mismatched arity in equation must raise DiagramParseError
+        with self.assertRaises(pd.DiagramParseError):
+            pd.parse_diagram_expr("──H──\n=\n──●──\n  │  \n──H──")
+
+    def test_pdf_dashed_rect_with_text_not_misclassified_as_anc(self) -> None:
+        # Synthetic PdfPagePrimitives: a dashed rectangle containing label "H" should parse as H, not ANC
+        prims = pd.PdfPagePrimitives(
+            page_num=1, width=100.0, height=100.0,
+            segments=[pd.PdfSegment(x0=10.0, y0=50.0, x1=90.0, y1=50.0, dashed=False)],
+            rects=[pd.PdfRect(x0=44.0, y0=44.0, x1=56.0, y1=56.0, dashed=True)],
+            texts=[pd.PdfText(text="H", x=50.0, y=50.0, size=9.0)],
+        )
+        reg = pd.compile_pdf_subdiagram(prims, (0.0, 0.0, 100.0, 100.0))
+        self.assertIsNotNone(reg.circ)
+        self.assertEqual(reg.circ.sem(), qs.H.sem())
+
+        # Standalone empty dashed rectangle on 1 wire -> Definition 2.4 base case mcZ_anc(0) = -I
+        prims_anc0 = pd.PdfPagePrimitives(
+            page_num=1, width=100.0, height=100.0,
+            segments=[pd.PdfSegment(x0=10.0, y0=50.0, x1=90.0, y1=50.0, dashed=False)],
+            rects=[pd.PdfRect(x0=44.0, y0=44.0, x1=56.0, y1=56.0, dashed=True)],
+            texts=[],
+        )
+        reg_anc0 = pd.compile_pdf_subdiagram(prims_anc0, (0.0, 0.0, 100.0, 100.0))
+        self.assertIsNotNone(reg_anc0.circ)
+        self.assertEqual(reg_anc0.circ.sem(), qs.mcZ_anc(0).sem())
+
+    def test_algebraic_parser_edge_cases_and_lean_emitter(self) -> None:
+        # Round-trip W_1 -> "W_{1}" -> parse_word("W_{1}")
+        w1 = pa.parse_word("W_1")
+        self.assertEqual(str(w1), "W_{1}")
+        self.assertEqual(pa.parse_word(str(w1)), w1)
+
+        # Unicode ring operator `∘` (U+2218), italic `𝑜` (U+1D45C), Unicode superscripts/subscripts
+        w35 = pa.parse_word("Σ'_{a,b,c,d} ∘ (H_[0,1] H_[3,2]) ∘ Σ_{a,b,c,d}")
+        self.assertEqual(len(w35.items), 3)
+        self.assertEqual(w35.free_vars(), {"a", "b", "c", "d"})
+        self.assertEqual(pa.parse_word("(-1)_[𝑜]²"), pa.parse_word("(-1)_[o]^2"))
+        self.assertEqual(pa.parse_word("W₁"), pa.parse_word("W_1"))
+        # Exponents on macro symbols (`W_1^2`, `W₁²`, `Sigma_{a,b,c,d}^2`) and round-trip
+        w1_sq = pa.parse_word("W₁²")
+        self.assertEqual(w1_sq, pa.parse_word("W_1^2"))
+        self.assertEqual(pa.parse_word(str(w1_sq)), w1_sq)
+        self.assertTrue(w1_sq.has_macro())
+        sig_sq = pa.parse_word("Sigma_{a,b,c,d}^2")
+        self.assertEqual(sig_sq.free_vars(), {"a", "b", "c", "d"})
+        self.assertEqual(pa.parse_word(str(sig_sq)), sig_sq)
+
+        # Compound and symbolic indices in Lean emission: parenthesized arithmetic & `_` proof holes
+        self.assertEqual(
+            pa.word_to_lean(pa.parse_word("(-1)_[a+1] X_[a,a+1]"), "G"),
+            "[.neg (a + 1), .X a (a + 1) _]",
+        )
+        self.assertEqual(
+            pa.word_to_lean(pa.parse_word("((-1)_[a] X_[a,a+1])^2"), "P"),
+            "[.negX a a (a + 1) _, .negX a a (a + 1) _]",
+        )
+        self.assertEqual(
+            pa.word_to_lean(pa.parse_word("(H_[a,b] H_[c-1,d])"), "P"),
+            "[.HH a b (c - 1) d _ _]",
+        )
+
+        # parse_equation & word_to_lean
+        eq = pa.parse_equation("(-1)_[0] X_[0,1] ≈ X_[0,1] (-1)_[1]", label="(c1)")
+        ok, _ = pa.verify_equation_semantics(eq, N=4)
+        self.assertTrue(ok)
+        self.assertEqual(pa.word_to_lean(eq.lhs, "G"), "[.neg 0, .X 0 1 (by decide)]")
+        wp = pa.parse_word("(H_[0,1] H_[2,3]) ((-1)_[0] X_[1,2])")
+        self.assertEqual(
+            pa.word_to_lean(wp, "P"),
+            "[.HH 0 1 2 3 (by decide) (by decide), .negX 0 1 2 (by decide)]",
+        )
+        # Powers of P_N pairs and mixed power + generator sequences emit valid flat WordP lists
+        self.assertEqual(
+            pa.word_to_lean(pa.parse_word("(H_[0,1] H_[3,2])^2"), "P"),
+            "[.HH 0 1 3 2 (by decide) (by decide), .HH 0 1 3 2 (by decide) (by decide)]",
+        )
+        self.assertEqual(
+            pa.word_to_lean(pa.parse_word("((-1)_[0] X_[0,1])^2 ((-1)_[1] (-1)_[2])"), "P"),
+            "[.negX 0 0 1 (by decide), .negX 0 0 1 (by decide), .negNeg 1 2]",
+        )
+        self.assertEqual(
+            pa.word_to_lean(pa.parse_word("((-1)_[0] X_[0,1])^0"), "P"),
+            "[]",
+        )
+        self.assertEqual(
+            pa.word_to_lean(pa.parse_word("((H_[0,1] H_[3,2]) ((-1)_[0] X_[1,2]))^2"), "P"),
+            "[.HH 0 1 3 2 (by decide) (by decide), .negX 0 1 2 (by decide), "
+            ".HH 0 1 3 2 (by decide) (by decide), .negX 0 1 2 (by decide)]",
+        )
+        for bad_p in ["(-1)_[0] (-1)_[1]", "(X_[0,1] (-1)_[2])^2", "(-1)_[0]^2"]:
+            with self.assertRaises(ValueError, msg=f"Should reject non-P_N word {bad_p!r}"):
+                pa.word_to_lean(pa.parse_word(bad_p), "P")
+
+        # Malformed / degenerate inputs MUST raise ValueError (never AssertionError, even under -O)
+        for bad in [
+            "X_[0,1],,,...",
+            "(-1)_[]",
+            "X_[0,]",
+            "X_[0,0]",
+            "H_[a,a]",
+            "X_[0,1",
+            "(-1)^[0]",
+            "(X_[0,1]",
+            "W_",
+        ]:
+            with self.assertRaises(ValueError, msg=f"Should reject algebraic word {bad!r} with ValueError"):
+                pa.parse_word(bad)
+
     def test_counterexample_diagram_not_equal(self) -> None:
         c1 = pd.parse_ascii_diagram("──H──Z──")
         c2 = pd.parse_ascii_diagram("──Z──H──")
@@ -255,10 +426,11 @@ class TestDiagramParser(unittest.TestCase):
             "  │  ",                      # no wire rows
             "──[H──",                     # unclosed bracket
             "──Q──",                      # unknown gate character
+            "──[foo]──",                  # unknown bracketed gate label
             "──×──\n  │  \n─────",        # unpaired swap endpoint
             "──×──\n  │  \n──×──\n  │  \n──×──",  # 3 swap endpoints
             "──P──\n  │  \n─────",        # unpaired P
-            "──[ ]──",                    # standalone dashed box
+            "──□──\n  │  \n──□──",        # two ancilla boxes connected with no controls/target
         ]
         for bad in bad_diagrams:
             with self.assertRaises((pd.DiagramParseError, ValueError), msg=f"Should reject diagram {bad!r}"):

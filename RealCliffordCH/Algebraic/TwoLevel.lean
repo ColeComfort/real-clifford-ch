@@ -308,6 +308,12 @@ abbrev WordP (N : ℕ) := List (GenP N)
 
 namespace GenP
 
+/-- Predicate testing whether a generator of `𝒫_N` is of the `H_[a,b] H_[c,d]` family
+(Definition 8.3 requires `Σ_{a,b,c,d}` and `Σ'_{a,b,c,d}` to contain no `HH` generators). -/
+def isHH {N : ℕ} : GenP N → Bool
+  | .HH _ _ _ _ _ _ => true
+  | _ => false
+
 /-- Canonical embedding of a generator of `𝒫_N` as a 2-letter word in `𝒢_N*`. -/
 def toWordG {N : ℕ} : GenP N → WordG N
   | .negNeg a c => [.neg a, .neg c]

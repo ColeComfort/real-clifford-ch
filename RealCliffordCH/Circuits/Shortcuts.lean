@@ -820,6 +820,522 @@ theorem evalMat_mcZ_anc (k : ℕ) : evalMat (mcZ_anc k) (k + 1) = matMcZAnc k :=
   | k + 3 =>
     exact evalMat_mcZ_anc_step k (evalMat_mcZ_anc (k + 2))
 
+/-! ### Block-Diagonal 4×4 Matrix Calculus & Exact Semantics of `PP`, `mcZX`, `mcXZ`, `mcH_anc` (ALL `k : ℕ`) -/
+
+/-- Exact matrix of `PP = P ⊗ P` (page 3). -/
+def matPP : QMat 2 :=
+  let a : QSqrt2 := ⟨1 / 2, 1 / 4⟩   -- (√2 + 1) / (2√2) = 1/2 + (1/4)√2
+  let b : QSqrt2 := ⟨0, 1 / 4⟩       -- 1 / (2√2) = (1/4)√2
+  let c : QSqrt2 := ⟨1 / 2, -1 / 4⟩  -- (√2 - 1) / (2√2) = 1/2 - (1/4)√2
+  Matrix.of fun i j =>
+    match i.val, j.val with
+    | 0, 0 => a | 0, 1 => b | 0, 2 => b | 0, 3 => c
+    | 1, 0 => b | 1, 1 => -a | 1, 2 => c | 1, 3 => -b
+    | 2, 0 => b | 2, 1 => c | 2, 2 => -a | 2, 3 => -b
+    | 3, 0 => c | 3, 1 => -b | 3, 2 => -b | 3, 3 => a
+    | _, _ => 0
+
+lemma FunRepresents.kron {n1 n2 : ℕ} {A B : FunMat} {M1 : QMat n1} {M2 : QMat n2}
+    (hA : FunRepresents A M1) (hB : FunRepresents B M2) :
+    FunRepresents (kronF (2 ^ n2) A B) (QMat.kron M1 M2) := by
+  intro i j
+  have hi : i.val < 2 ^ n1 * 2 ^ n2 := by rw [← Nat.pow_add]; exact i.isLt
+  have hj : j.val < 2 ^ n1 * 2 ^ n2 := by rw [← Nat.pow_add]; exact j.isLt
+  rw [kronF, Dyadic2.toQSqrt2_mul, QMat.kron, Matrix.of_apply]
+  have hi1 : i.val / 2 ^ n2 < 2 ^ n1 := Nat.div_lt_of_lt_mul (by rw [Nat.mul_comm]; exact hi)
+  have hj1 : j.val / 2 ^ n2 < 2 ^ n1 := Nat.div_lt_of_lt_mul (by rw [Nat.mul_comm]; exact hj)
+  have hi2 : i.val % 2 ^ n2 < 2 ^ n2 := Nat.mod_lt _ (Nat.two_pow_pos n2)
+  have hj2 : j.val % 2 ^ n2 < 2 ^ n2 := Nat.mod_lt _ (Nat.two_pow_pos n2)
+  rw [hA ⟨i.val / 2 ^ n2, hi1⟩ ⟨j.val / 2 ^ n2, hj1⟩,
+      hB ⟨i.val % 2 ^ n2, hi2⟩ ⟨j.val % 2 ^ n2, hj2⟩]
+
+lemma FunRepresents.ofArity {m n : ℕ} (h : m = n) {F : FunMat} {M : QMat m}
+    (hF : FunRepresents F M) : FunRepresents F (QMat.ofArity m n M) := by
+  subst h; simpa [QMat.ofArity] using hF
+
+def matHF (i j : ℕ) : Dyadic2 :=
+  if i == 1 && j == 1 then Dyadic2.negInvSqrt2 else Dyadic2.invSqrt2
+
+def matZF (i j : ℕ) : Dyadic2 :=
+  if i == 0 && j == 0 then Dyadic2.one else if i == 1 && j == 1 then Dyadic2.negOne else Dyadic2.zero
+
+def matSwapF (i j : ℕ) : Dyadic2 :=
+  if (i == 0 && j == 0) || (i == 1 && j == 2) || (i == 2 && j == 1) || (i == 3 && j == 3)
+  then Dyadic2.one else Dyadic2.zero
+
+def matCZF (i j : ℕ) : Dyadic2 :=
+  if i == j then (if i == 3 then Dyadic2.negOne else Dyadic2.one) else Dyadic2.zero
+
+def matCHF (i j : ℕ) : Dyadic2 :=
+  match i, j with
+  | 0, 0 => Dyadic2.one | 1, 1 => Dyadic2.one
+  | 2, 2 => Dyadic2.invSqrt2 | 2, 3 => Dyadic2.invSqrt2
+  | 3, 2 => Dyadic2.invSqrt2 | 3, 3 => Dyadic2.negInvSqrt2
+  | _, _ => Dyadic2.zero
+
+def matPPF (i j : ℕ) : Dyadic2 :=
+  let a : Dyadic2 := ⟨2, 1, 2⟩
+  let b : Dyadic2 := ⟨0, 1, 2⟩
+  let c : Dyadic2 := ⟨2, -1, 2⟩
+  match i, j with
+  | 0, 0 => a | 0, 1 => b | 0, 2 => b | 0, 3 => c
+  | 1, 0 => b | 1, 1 => a.neg | 1, 2 => c | 1, 3 => b.neg
+  | 2, 0 => b | 2, 1 => c | 2, 2 => a.neg | 2, 3 => b.neg
+  | 3, 0 => c | 3, 1 => b.neg | 3, 2 => b.neg | 3, 3 => a
+  | _, _ => Dyadic2.zero
+
+lemma rep_matH : FunRepresents matHF QMat.matH := by
+  intro i j; fin_cases i <;> fin_cases j <;> simp [matHF, QMat.matH]
+
+lemma rep_matZ : FunRepresents matZF QMat.matZ := by
+  intro i j; fin_cases i <;> fin_cases j <;> simp [matZF, QMat.matZ]
+
+lemma rep_matSwap : FunRepresents matSwapF QMat.matSwap := by
+  intro i j; fin_cases i <;> fin_cases j <;> simp [matSwapF, QMat.matSwap]
+
+lemma rep_matCZ : FunRepresents matCZF QMat.matCZ := by
+  intro i j; fin_cases i <;> fin_cases j <;> simp [matCZF, QMat.matCZ]
+
+lemma rep_matCH : FunRepresents matCHF QMat.matCH := by
+  intro i j; fin_cases i <;> fin_cases j <;> simp [matCHF, QMat.matCH]
+
+lemma rep_matPP : FunRepresents matPPF matPP := by
+  intro i j
+  fin_cases i <;> fin_cases j <;> (ext <;> norm_num [matPPF, matPP, Dyadic2.toQSqrt2, Dyadic2.neg])
+
+def matPPM1F (i j : ℕ) : Dyadic2 :=
+  match i, j with
+  | 0, 0 => ⟨0, 1, 1⟩  | 0, 2 => ⟨1, 0, 1⟩  | 0, 3 => ⟨1, 0, 1⟩
+  | 1, 1 => ⟨0, -1, 1⟩ | 1, 2 => ⟨-1, 0, 1⟩ | 1, 3 => ⟨1, 0, 1⟩
+  | 2, 0 => ⟨0, 1, 1⟩  | 2, 2 => ⟨-1, 0, 1⟩ | 2, 3 => ⟨-1, 0, 1⟩
+  | 3, 1 => ⟨0, -1, 1⟩ | 3, 2 => ⟨1, 0, 1⟩  | 3, 3 => ⟨-1, 0, 1⟩
+  | _, _ => Dyadic2.zero
+
+def matPPM2F (i j : ℕ) : Dyadic2 :=
+  match i, j with
+  | 0, 0 => ⟨2, 1, 2⟩  | 0, 1 => ⟨0, -1, 2⟩ | 0, 2 => ⟨0, 1, 2⟩  | 0, 3 => ⟨-2, 1, 2⟩
+  | 1, 0 => ⟨0, -1, 2⟩ | 1, 1 => ⟨2, -1, 2⟩ | 1, 2 => ⟨2, 1, 2⟩  | 1, 3 => ⟨0, -1, 2⟩
+  | 2, 0 => ⟨2, -1, 2⟩ | 2, 1 => ⟨0, 1, 2⟩  | 2, 2 => ⟨0, 1, 2⟩  | 2, 3 => ⟨2, 1, 2⟩
+  | 3, 0 => ⟨0, 1, 2⟩  | 3, 1 => ⟨2, 1, 2⟩  | 3, 2 => ⟨-2, 1, 2⟩ | 3, 3 => ⟨0, -1, 2⟩
+  | _, _ => Dyadic2.zero
+
+lemma evalMat_PP : evalMat PP 2 = matPP := by
+  have hhz : evalMat (.par .H .Z) 2 = QMat.kron QMat.matH QMat.matZ := by
+    simpa [evalMat] using evalMat_par .H .Z
+  let M1 : QMat 2 := QMat.kron QMat.matH QMat.matZ * QMat.matCH
+  have hM1Rep : FunRepresents matPPM1F M1 :=
+    FunRepresents.of_funBeq ((FunRepresents.kron rep_matH rep_matZ).mul rep_matCH) (by decide)
+  have hM2Rep : FunRepresents matPPM2F (M1 * M1) :=
+    FunRepresents.of_funBeq (hM1Rep.mul hM1Rep) (by decide)
+  have hM3 : (M1 * M1) * M1 = QMat.matSwap * matPP :=
+    FunRepresents.eq_of_funBeq (hM2Rep.mul hM1Rep) (rep_matSwap.mul rep_matPP) (by decide)
+  simp only [PP, chain, List.foldl, evalMat_seq]
+  rw [hhz]
+  simp only [evalMat, QMat.ofArity_self]
+  calc
+    QMat.matSwap * (QMat.kron QMat.matH QMat.matZ *
+      (QMat.matCH * (QMat.kron QMat.matH QMat.matZ *
+        (QMat.matCH * (QMat.kron QMat.matH QMat.matZ * QMat.matCH)))))
+      = QMat.matSwap * ((M1 * M1) * M1) := by simp only [M1, Matrix.mul_assoc]
+    _ = QMat.matSwap * (QMat.matSwap * matPP) := by rw [hM3]
+    _ = (QMat.matSwap * QMat.matSwap) * matPP := by rw [Matrix.mul_assoc]
+    _ = matPP := by rw [QMat.matSwap_mul_self, Matrix.one_mul]
+
+/-- `4 × 4` block-diagonal matrix on `m + 2` qubits indexed by the top `m` bits (`x / 4`). -/
+def block4 (m : ℕ) (f : Fin (2 ^ m) → QMat 2) : QMat (m + 2) :=
+  Matrix.of fun i j =>
+    let pi := (QMat.splitEquiv m 2).symm i
+    let pj := (QMat.splitEquiv m 2).symm j
+    if pi.1 = pj.1 then f pi.1 pi.2 pj.2 else 0
+
+lemma block4_mul {m : ℕ} (f g : Fin (2 ^ m) → QMat 2) :
+    block4 m f * block4 m g = block4 m (fun q => f q * g q) := by
+  apply Matrix.ext; intro i j
+  rw [Matrix.mul_apply]
+  simp only [block4, Matrix.of_apply]
+  set pi := (QMat.splitEquiv m 2).symm i
+  set pj := (QMat.splitEquiv m 2).symm j
+  let F : Fin (2 ^ m) × Fin (2 ^ 2) → QSqrt2 := fun p =>
+    (if pi.1 = p.1 then f pi.1 pi.2 p.2 else 0) *
+    (if p.1 = pj.1 then g p.1 p.2 pj.2 else 0)
+  have hsum : (∑ x : Fin (2 ^ (m + 2)),
+      (if pi.1 = ((QMat.splitEquiv m 2).symm x).1
+       then f pi.1 pi.2 ((QMat.splitEquiv m 2).symm x).2
+       else 0) *
+      (if ((QMat.splitEquiv m 2).symm x).1 = pj.1
+       then g ((QMat.splitEquiv m 2).symm x).1 ((QMat.splitEquiv m 2).symm x).2 pj.2
+       else 0)) = ∑ p : Fin (2 ^ m) × Fin (2 ^ 2), F p := by
+    refine (Fintype.sum_equiv (QMat.splitEquiv m 2) F _ ?_).symm
+    intro p; simp [F]
+  rw [hsum, Fintype.sum_prod_type]
+  by_cases hq : pi.1 = pj.1
+  · simp only [hq, ↓reduceIte]
+    have hinner : ∀ q : Fin (2 ^ m),
+        (∑ r : Fin (2 ^ 2), F (q, r)) =
+        if q = pj.1 then (f pj.1 * g pj.1) pi.2 pj.2 else 0 := by
+      intro q
+      by_cases hqp : q = pj.1
+      · subst hqp
+        simp [F, hq, Matrix.mul_apply]
+      · simp [F, hq, hqp]
+    simp_rw [hinner]
+    rw [Finset.sum_ite_eq']
+    simp
+  · simp only [hq, ↓reduceIte]
+    apply Finset.sum_eq_zero; intro q _
+    apply Finset.sum_eq_zero; intro r _
+    dsimp only [F]
+    by_cases h1 : pi.1 = q
+    · have h2 : q ≠ pj.1 := by rw [← h1]; exact hq
+      simp [h1, h2]
+    · simp [h1]
+
+lemma kron_one_eq_block4 {m : ℕ} (B : QMat 2) :
+    QMat.kron (1 : QMat m) B = block4 m (fun _ => B) := by
+  apply Matrix.ext; intro i j
+  rw [QMat.kron_apply, block4, Matrix.of_apply]
+  by_cases h : ((QMat.splitEquiv m 2).symm i).1 = ((QMat.splitEquiv m 2).symm j).1 <;>
+    simp [Matrix.one_apply, h]
+
+lemma matMcZAnc_succ_eq_block4 (m : ℕ) :
+    matMcZAnc (m + 1) =
+    block4 m (fun q => if q.val = 2 ^ m - 1 then QMat.kron QMat.matZ (1 : QMat 1) else 1) := by
+  apply Matrix.ext; intro i j
+  have hpow : 2 ^ (m + 1) = 2 * 2 ^ m := by rw [Nat.pow_succ, Nat.mul_comm]
+  have hpow2 : 2 ^ (m + 1 + 1) = 2 ^ m * 4 := by rw [Nat.add_assoc, Nat.pow_add]
+  have hpos : 0 < 2 ^ m := Nat.two_pow_pos m
+  have hi_lt : i.val < 2 ^ m * 4 := hpow2 ▸ i.isLt
+  have hj_lt : j.val < 2 ^ m * 4 := hpow2 ▸ j.isLt
+  simp only [matMcZAnc, block4, Matrix.of_apply, QMat.splitEquiv, Equiv.coe_fn_symm_mk,
+    show (2 : ℕ) ^ 2 = 4 by norm_num, Fin.ext_iff]
+  by_cases hq : i.val / 4 = j.val / 4
+  · simp only [hq.symm, ↓reduceIte]
+    by_cases htop : i.val / 4 = 2 ^ m - 1
+    · simp only [htop, ↓reduceIte, QMat.kron, Matrix.of_apply, QMat.matZ, Matrix.one_apply,
+        Fin.ext_iff, pow_one]
+      set ra := i.val % 4
+      set rb := j.val % 4
+      have hi_eq : i.val = (2 ^ m - 1) * 4 + ra := by omega
+      have hj_eq : j.val = (2 ^ m - 1) * 4 + rb := by omega
+      have hra : ra < 4 := Nat.mod_lt _ (by norm_num)
+      have hrb : rb < 4 := Nat.mod_lt _ (by norm_num)
+      interval_cases ra <;> interval_cases rb <;> simp [hi_eq, hj_eq] <;> omega
+    · simp only [htop, ↓reduceIte, Matrix.one_apply, Fin.ext_iff]
+      have hne : i.val / 2 ≠ 2 ^ (m + 1) - 1 := by omega
+      have hiff : i.val = j.val ↔ i.val % 4 = j.val % 4 := by omega
+      by_cases hij : i.val = j.val
+      · simp [hij.symm, hiff.mp hij, hne]
+      · simp [hij, show i.val % 4 ≠ j.val % 4 by omega]
+  · have hij : i.val ≠ j.val := fun h => hq (by rw [h])
+    simp [hq, hij]
+
+/-- Exact `2^(k+1) × 2^(k+1)` matrix of `mcZX k` for ALL `k : ℕ`:
+applies `ZX` (`|0⟩ ↦ -|1⟩`, `|1⟩ ↦ |0⟩`) on wire `k` iff wires `0..k-1` are all `1`. -/
+def matMcZX (k : ℕ) : QMat (k + 1) := Matrix.of fun i j =>
+  if i.val / 2 = 2 ^ k - 1 ∧ j.val / 2 = 2 ^ k - 1 then
+    if i.val % 2 = 0 ∧ j.val % 2 = 1 then 1
+    else if i.val % 2 = 1 ∧ j.val % 2 = 0 then -1
+    else 0
+  else if i = j then 1 else 0
+
+/-- Exact `2^(k+1) × 2^(k+1)` matrix of `mcXZ k` for ALL `k : ℕ`:
+applies `XZ` (`|0⟩ ↦ |1⟩`, `|1⟩ ↦ -|0⟩`) on wire `k` iff wires `0..k-1` are all `1`. -/
+def matMcXZ (k : ℕ) : QMat (k + 1) := Matrix.of fun i j =>
+  if i.val / 2 = 2 ^ k - 1 ∧ j.val / 2 = 2 ^ k - 1 then
+    if i.val % 2 = 1 ∧ j.val % 2 = 0 then 1
+    else if i.val % 2 = 0 ∧ j.val % 2 = 1 then -1
+    else 0
+  else if i = j then 1 else 0
+
+/-- Exact `2^(k+2) × 2^(k+2)` matrix of `mcH_anc k` for ALL `k : ℕ`:
+applies `H ⊗ I` on wires `(k, k+1)` iff wires `0..k-1` are all `1`. -/
+def matMcHAnc (k : ℕ) : QMat (k + 2) :=
+  block4 k (fun q => if q.val = 2 ^ k - 1 then QMat.kron QMat.matH (1 : QMat 1) else 1)
+
+private def matCZX2 : QMat 2 := Matrix.of fun i j =>
+  if i.val = 2 ∧ j.val = 3 then 1
+  else if i.val = 3 ∧ j.val = 2 then -1
+  else if i.val < 2 ∧ i = j then 1
+  else 0
+
+private def matCXZ2 : QMat 2 := Matrix.of fun i j =>
+  if i.val = 3 ∧ j.val = 2 then 1
+  else if i.val = 2 ∧ j.val = 3 then -1
+  else if i.val < 2 ∧ i = j then 1
+  else 0
+
+private def matCZX2F (i j : ℕ) : Dyadic2 :=
+  if i == 2 && j == 3 then Dyadic2.one
+  else if i == 3 && j == 2 then Dyadic2.negOne
+  else if i < 2 && i == j then Dyadic2.one
+  else Dyadic2.zero
+
+private def matCXZ2F (i j : ℕ) : Dyadic2 :=
+  if i == 3 && j == 2 then Dyadic2.one
+  else if i == 2 && j == 3 then Dyadic2.negOne
+  else if i < 2 && i == j then Dyadic2.one
+  else Dyadic2.zero
+
+private lemma rep_matCZX2 : FunRepresents matCZX2F matCZX2 := by
+  intro i j; fin_cases i <;> fin_cases j <;> simp [matCZX2F, matCZX2]
+
+private lemma rep_matCXZ2 : FunRepresents matCXZ2F matCXZ2 := by
+  intro i j; fin_cases i <;> fin_cases j <;> simp [matCXZ2F, matCXZ2]
+
+private def matI1ZF (i j : ℕ) : Dyadic2 :=
+  if i == j then (if i == 1 || i == 3 then Dyadic2.negOne else Dyadic2.one) else Dyadic2.zero
+
+private def matD_CHF (i j : ℕ) : Dyadic2 :=
+  match i, j with
+  | 0, 0 => Dyadic2.one | 1, 1 => Dyadic2.negOne
+  | 2, 2 => Dyadic2.invSqrt2 | 2, 3 => Dyadic2.invSqrt2
+  | 3, 2 => Dyadic2.negInvSqrt2 | 3, 3 => Dyadic2.invSqrt2
+  | _, _ => Dyadic2.zero
+
+private def matCH_DF (i j : ℕ) : Dyadic2 :=
+  match i, j with
+  | 0, 0 => Dyadic2.one | 1, 1 => Dyadic2.negOne
+  | 2, 2 => Dyadic2.invSqrt2 | 2, 3 => Dyadic2.negInvSqrt2
+  | 3, 2 => Dyadic2.invSqrt2 | 3, 3 => Dyadic2.invSqrt2
+  | _, _ => Dyadic2.zero
+
+private lemma rep_D_I1Z :
+    FunRepresents matI1ZF (QMat.matSwap * (QMat.kron QMat.matZ (1 : QMat 1) * QMat.matSwap)) := by
+  have h1 : FunRepresents (fun i j =>
+      if i == 0 && j == 0 then Dyadic2.one
+      else if i == 1 && j == 2 then Dyadic2.one
+      else if i == 2 && j == 1 then Dyadic2.negOne
+      else if i == 3 && j == 3 then Dyadic2.negOne
+      else Dyadic2.zero) (QMat.kron QMat.matZ (1 : QMat 1) * QMat.matSwap) :=
+    FunRepresents.of_funBeq ((FunRepresents.kron rep_matZ (FunRepresents.one 2)).mul rep_matSwap) (by decide)
+  exact FunRepresents.of_funBeq (rep_matSwap.mul h1) (by decide)
+
+private lemma matCZX2_eq_prod :
+    let D := QMat.matSwap * (QMat.kron QMat.matZ (1 : QMat 1) * QMat.matSwap)
+    D * (QMat.matCH * (D * QMat.matCH)) = matCZX2 := by
+  dsimp only
+  set D := QMat.matSwap * (QMat.kron QMat.matZ (1 : QMat 1) * QMat.matSwap)
+  have h1 : FunRepresents matD_CHF (D * QMat.matCH) :=
+    FunRepresents.of_funBeq (rep_D_I1Z.mul rep_matCH) (by decide)
+  have h2 : (D * QMat.matCH) * (D * QMat.matCH) = matCZX2 :=
+    FunRepresents.eq_of_funBeq (h1.mul h1) rep_matCZX2 (by decide)
+  simpa only [Matrix.mul_assoc] using h2
+
+private lemma matCXZ2_eq_prod :
+    let D := QMat.matSwap * (QMat.kron QMat.matZ (1 : QMat 1) * QMat.matSwap)
+    QMat.matCH * (D * (QMat.matCH * D)) = matCXZ2 := by
+  dsimp only
+  set D := QMat.matSwap * (QMat.kron QMat.matZ (1 : QMat 1) * QMat.matSwap)
+  have h1 : FunRepresents matCH_DF (QMat.matCH * D) :=
+    FunRepresents.of_funBeq (rep_matCH.mul rep_D_I1Z) (by decide)
+  have h2 : (QMat.matCH * D) * (QMat.matCH * D) = matCXZ2 :=
+    FunRepresents.eq_of_funBeq (h1.mul h1) rep_matCXZ2 (by decide)
+  simpa only [Matrix.mul_assoc] using h2
+
+private lemma matPP_mul_self : matPP * matPP = 1 :=
+  FunRepresents.eq_of_funBeq (rep_matPP.mul rep_matPP) (FunRepresents.one 4) (by decide)
+
+private def matZI_PPF (i j : ℕ) : Dyadic2 :=
+  let a : Dyadic2 := ⟨2, 1, 2⟩
+  let b : Dyadic2 := ⟨0, 1, 2⟩
+  let c : Dyadic2 := ⟨2, -1, 2⟩
+  match i, j with
+  | 0, 0 => a | 0, 1 => b | 0, 2 => b | 0, 3 => c
+  | 1, 0 => b | 1, 1 => a.neg | 1, 2 => c | 1, 3 => b.neg
+  | 2, 0 => b.neg | 2, 1 => c.neg | 2, 2 => a | 2, 3 => b
+  | 3, 0 => c.neg | 3, 1 => b | 3, 2 => b | 3, 3 => a.neg
+  | _, _ => Dyadic2.zero
+
+private lemma matPP_conj_Z_id1 :
+    matPP * (QMat.kron QMat.matZ (1 : QMat 1) * matPP) = QMat.kron QMat.matH (1 : QMat 1) := by
+  have h1 : FunRepresents matZI_PPF (QMat.kron QMat.matZ (1 : QMat 1) * matPP) :=
+    FunRepresents.of_funBeq ((FunRepresents.kron rep_matZ (FunRepresents.one 2)).mul rep_matPP) (by decide)
+  exact FunRepresents.eq_of_funBeq (rep_matPP.mul h1)
+    (FunRepresents.kron rep_matH (FunRepresents.one 2)) (by decide)
+
+private lemma block4_eq_matMcZX (j : ℕ) :
+    block4 j (fun q => if q.val = 2 ^ j - 1 then matCZX2 else 1) = matMcZX (j + 1) := by
+  apply Matrix.ext; intro a b
+  have hpow : 2 ^ (j + 1) = 2 * 2 ^ j := by rw [Nat.pow_succ, Nat.mul_comm]
+  have hpow2 : 2 ^ (j + 2) = 2 ^ j * 4 := by rw [Nat.pow_add]
+  have hpos : 0 < 2 ^ j := Nat.two_pow_pos j
+  have ha_lt : a.val < 2 ^ j * 4 := hpow2 ▸ a.isLt
+  have hb_lt : b.val < 2 ^ j * 4 := hpow2 ▸ b.isLt
+  simp only [block4, Matrix.of_apply, QMat.splitEquiv, Equiv.coe_fn_symm_mk,
+    show (2 : ℕ) ^ 2 = 4 by norm_num, Fin.ext_iff]
+  by_cases hq : a.val / 4 = b.val / 4
+  · simp only [hq.symm, ↓reduceIte]
+    by_cases htop : a.val / 4 = 2 ^ j - 1
+    · simp only [htop, ↓reduceIte, matCZX2, matMcZX, Matrix.of_apply, Fin.ext_iff]
+      set ra := a.val % 4
+      set rb := b.val % 4
+      have ha_eq : a.val = (2 ^ j - 1) * 4 + ra := by omega
+      have hb_eq : b.val = (2 ^ j - 1) * 4 + rb := by omega
+      have hra : ra < 4 := Nat.mod_lt _ (by norm_num)
+      have hrb : rb < 4 := Nat.mod_lt _ (by norm_num)
+      interval_cases ra <;> interval_cases rb <;> simp [ha_eq, hb_eq] <;> split_ifs <;> first | rfl | omega
+    · simp only [htop, ↓reduceIte, matMcZX, Matrix.of_apply, Matrix.one_apply, Fin.ext_iff]
+      have hna : a.val / 2 ≠ 2 ^ (j + 1) - 1 := by omega
+      have hiff : a.val % 4 = b.val % 4 ↔ a.val = b.val := by omega
+      by_cases hm : a.val % 4 = b.val % 4
+      · simp [hm, (hiff.mp hm).symm, hna]
+      · simp [hm, show a.val ≠ b.val by omega, hna]
+  · simp only [hq, ↓reduceIte, matMcZX, Matrix.of_apply]
+    have hab : a ≠ b := fun h => hq (by rw [h])
+    have hnot : ¬ (a.val / 2 = 2 ^ (j + 1) - 1 ∧ b.val / 2 = 2 ^ (j + 1) - 1) := by omega
+    simp [hab, hnot]
+
+private lemma block4_eq_matMcXZ (j : ℕ) :
+    block4 j (fun q => if q.val = 2 ^ j - 1 then matCXZ2 else 1) = matMcXZ (j + 1) := by
+  apply Matrix.ext; intro a b
+  have hpow : 2 ^ (j + 1) = 2 * 2 ^ j := by rw [Nat.pow_succ, Nat.mul_comm]
+  have hpow2 : 2 ^ (j + 2) = 2 ^ j * 4 := by rw [Nat.pow_add]
+  have hpos : 0 < 2 ^ j := Nat.two_pow_pos j
+  have ha_lt : a.val < 2 ^ j * 4 := hpow2 ▸ a.isLt
+  have hb_lt : b.val < 2 ^ j * 4 := hpow2 ▸ b.isLt
+  simp only [block4, Matrix.of_apply, QMat.splitEquiv, Equiv.coe_fn_symm_mk,
+    show (2 : ℕ) ^ 2 = 4 by norm_num, Fin.ext_iff]
+  by_cases hq : a.val / 4 = b.val / 4
+  · simp only [hq.symm, ↓reduceIte]
+    by_cases htop : a.val / 4 = 2 ^ j - 1
+    · simp only [htop, ↓reduceIte, matCXZ2, matMcXZ, Matrix.of_apply, Fin.ext_iff]
+      set ra := a.val % 4
+      set rb := b.val % 4
+      have ha_eq : a.val = (2 ^ j - 1) * 4 + ra := by omega
+      have hb_eq : b.val = (2 ^ j - 1) * 4 + rb := by omega
+      have hra : ra < 4 := Nat.mod_lt _ (by norm_num)
+      have hrb : rb < 4 := Nat.mod_lt _ (by norm_num)
+      interval_cases ra <;> interval_cases rb <;> simp [ha_eq, hb_eq] <;> split_ifs <;> first | rfl | omega
+    · simp only [htop, ↓reduceIte, matMcXZ, Matrix.of_apply, Matrix.one_apply, Fin.ext_iff]
+      have hna : a.val / 2 ≠ 2 ^ (j + 1) - 1 := by omega
+      have hiff : a.val % 4 = b.val % 4 ↔ a.val = b.val := by omega
+      by_cases hm : a.val % 4 = b.val % 4
+      · simp [hm, (hiff.mp hm).symm, hna]
+      · simp [hm, show a.val ≠ b.val by omega, hna]
+  · simp only [hq, ↓reduceIte, matMcXZ, Matrix.of_apply]
+    have hab : a ≠ b := fun h => hq (by rw [h])
+    have hnot : ¬ (a.val / 2 = 2 ^ (j + 1) - 1 ∧ b.val / 2 = 2 ^ (j + 1) - 1) := by omega
+    simp [hab, hnot]
+
+/-- **Exact Semantics of `mcZX k` for ALL `k : ℕ`** (Definition 2.4). -/
+theorem evalMat_mcZX (k : ℕ) : evalMat (mcZX k) (k + 1) = matMcZX k := by
+  match k with
+  | 0 =>
+    simp only [mcZX, ZX, chain, List.foldl, evalMat_seq]
+    rw [evalMat_X]
+    apply Matrix.ext; intro i j
+    fin_cases i <;> fin_cases j <;>
+      simp [evalMat, Matrix.mul_apply, QMat.matZ, matX, matMcZX]
+  | j + 1 =>
+    simp only [mcZX, chain, List.foldl, evalMat_seq]
+    rw [evalMat_par (hasType_idN j) .CH, evalMat_par (hasType_idN j) .swap, evalMat_idN,
+        evalMat_mcZ_anc (j + 1)]
+    simp only [evalMat, QMat.ofArity_self]
+    rw [kron_one_eq_block4 QMat.matCH, kron_one_eq_block4 QMat.matSwap, matMcZAnc_succ_eq_block4]
+    simp only [block4_mul]
+    have hblk : block4 j (fun q =>
+        (QMat.matSwap * ((if q.val = 2 ^ j - 1 then QMat.kron QMat.matZ (1 : QMat 1) else 1) * QMat.matSwap)) *
+        (QMat.matCH *
+          ((QMat.matSwap * ((if q.val = 2 ^ j - 1 then QMat.kron QMat.matZ (1 : QMat 1) else 1) * QMat.matSwap)) *
+            QMat.matCH))) =
+        block4 j (fun q => if q.val = 2 ^ j - 1 then matCZX2 else 1) := by
+      congr 1; funext q
+      by_cases hq : q.val = 2 ^ j - 1
+      · simp only [hq, ↓reduceIte]; exact matCZX2_eq_prod
+      · simp only [hq, ↓reduceIte, Matrix.one_mul]
+        rw [QMat.matSwap_mul_self, Matrix.one_mul, Matrix.one_mul, QMat.matCH_mul_self]
+    rw [hblk]
+    exact block4_eq_matMcZX j
+
+/-- **Exact Semantics of `mcXZ k` for ALL `k : ℕ`** (Definition 2.4). -/
+theorem evalMat_mcXZ (k : ℕ) : evalMat (mcXZ k) (k + 1) = matMcXZ k := by
+  match k with
+  | 0 =>
+    simp only [mcXZ, XZ, chain, List.foldl, evalMat_seq]
+    rw [evalMat_X]
+    apply Matrix.ext; intro i j
+    fin_cases i <;> fin_cases j <;>
+      simp [evalMat, Matrix.mul_apply, QMat.matZ, matX, matMcXZ]
+  | j + 1 =>
+    simp only [mcXZ, chain, List.foldl, evalMat_seq]
+    rw [evalMat_par (hasType_idN j) .CH, evalMat_par (hasType_idN j) .swap, evalMat_idN,
+        evalMat_mcZ_anc (j + 1)]
+    simp only [evalMat, QMat.ofArity_self]
+    rw [kron_one_eq_block4 QMat.matCH, kron_one_eq_block4 QMat.matSwap, matMcZAnc_succ_eq_block4]
+    simp only [block4_mul]
+    have hblk : block4 j (fun q =>
+        QMat.matCH *
+        ((QMat.matSwap * ((if q.val = 2 ^ j - 1 then QMat.kron QMat.matZ (1 : QMat 1) else 1) * QMat.matSwap)) *
+          (QMat.matCH *
+            (QMat.matSwap * ((if q.val = 2 ^ j - 1 then QMat.kron QMat.matZ (1 : QMat 1) else 1) * QMat.matSwap))))) =
+        block4 j (fun q => if q.val = 2 ^ j - 1 then matCXZ2 else 1) := by
+      congr 1; funext q
+      by_cases hq : q.val = 2 ^ j - 1
+      · simp only [hq, ↓reduceIte]; exact matCXZ2_eq_prod
+      · simp only [hq, ↓reduceIte, Matrix.one_mul]
+        rw [QMat.matSwap_mul_self, Matrix.mul_one, Matrix.one_mul, QMat.matCH_mul_self]
+    rw [hblk]
+    exact block4_eq_matMcXZ j
+
+/-- **Exact Semantics of `mcH_anc k` for ALL `k : ℕ`** (Definition 2.4). -/
+theorem evalMat_mcH_anc (k : ℕ) : evalMat (mcH_anc k) (k + 2) = matMcHAnc k := by
+  match k with
+  | 0 =>
+    rw [mcH_anc, evalMat_par .H .id1]
+    apply Matrix.ext; intro i j
+    have hi : i.val < 4 := i.isLt
+    have hj : j.val < 4 := j.isLt
+    simp only [evalMat, QMat.ofArity_self, QMat.matId1, matMcHAnc, block4, Matrix.of_apply,
+      QMat.splitEquiv, Equiv.coe_fn_symm_mk]
+    have h4 : (2 : ℕ) ^ 2 = 4 := by norm_num
+    simp only [h4, Nat.div_eq_of_lt hi, Nat.div_eq_of_lt hj, Nat.mod_eq_of_lt hi, Nat.mod_eq_of_lt hj,
+      ↓reduceIte, pow_zero, Nat.sub_self]
+  | 1 =>
+    rw [mcH_anc, evalMat_par .CH .id1]
+    have hOne1 : FunRepresents idF (1 : QMat 1) := FunRepresents.one 2
+    have hL : FunRepresents (kronF 2 matCHF idF) (QMat.kron (evalMat .CH 2) (evalMat .id1 1)) := by
+      simpa [evalMat, QMat.matId1] using FunRepresents.kron rep_matCH hOne1
+    have hR : FunRepresents (fun i j =>
+        if i / 4 == j / 4 then
+          if i / 4 == 1 then kronF 2 matHF idF (i % 4) (j % 4)
+          else idF (i % 4) (j % 4)
+        else Dyadic2.zero) (matMcHAnc 1) := by
+      intro i j
+      have hi : i.val < 8 := i.isLt
+      have hj : j.val < 8 := j.isLt
+      have hi4 : i.val % 4 < 4 := Nat.mod_lt _ (by norm_num)
+      have hj4 : j.val % 4 < 4 := Nat.mod_lt _ (by norm_num)
+      change (if i.val / 4 == j.val / 4 then
+          if i.val / 4 == 1 then kronF 2 matHF idF (i.val % 4) (j.val % 4) else idF (i.val % 4) (j.val % 4)
+        else Dyadic2.zero).toQSqrt2 =
+        if (⟨i.val / 4, by omega⟩ : Fin 2) = ⟨j.val / 4, by omega⟩ then
+          (if i.val / 4 = 1 then QMat.kron QMat.matH (1 : QMat 1) else (1 : QMat 2))
+            ⟨i.val % 4, hi4⟩ ⟨j.val % 4, hj4⟩
+        else 0
+      by_cases hq : i.val / 4 = j.val / 4
+      · simp only [hq, beq_self_eq_true, ↓reduceIte]
+        by_cases h1 : j.val / 4 = 1
+        · simp only [h1, beq_self_eq_true, ↓reduceIte]
+          exact FunRepresents.kron rep_matH hOne1 ⟨i.val % 4, hi4⟩ ⟨j.val % 4, hj4⟩
+        · simp only [h1, beq_eq_false_iff_ne.mpr h1, Bool.false_eq_true, ↓reduceIte]
+          exact FunRepresents.one 4 ⟨i.val % 4, hi4⟩ ⟨j.val % 4, hj4⟩
+      · have hfin : (⟨i.val / 4, by omega⟩ : Fin 2) ≠ ⟨j.val / 4, by omega⟩ :=
+          fun h => hq (congrArg Fin.val h)
+        simp only [hfin, beq_eq_false_iff_ne.mpr hq, Bool.false_eq_true, ↓reduceIte, Dyadic2.toQSqrt2_zero]
+    exact FunRepresents.eq_of_funBeq hL hR (by decide)
+  | k + 2 =>
+    simp only [mcH_anc, chain, List.foldl, evalMat_seq]
+    rw [evalMat_par (hasType_idN (k + 2)) hasType_PP, evalMat_idN, evalMat_PP,
+        evalMat_mcZ_anc (k + 3)]
+    rw [kron_one_eq_block4 matPP, matMcZAnc_succ_eq_block4 (k + 2)]
+    simp only [block4_mul, matMcHAnc]
+    congr 1; funext q
+    by_cases hq : q.val = 2 ^ (k + 2) - 1
+    · simp only [hq, ↓reduceIte]
+      exact matPP_conj_Z_id1
+    · simp only [hq, ↓reduceIte, Matrix.one_mul]
+      exact matPP_mul_self
+
 end Circ
 
 end RealCliffordCH

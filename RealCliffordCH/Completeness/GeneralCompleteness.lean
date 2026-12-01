@@ -2,6 +2,9 @@ module
 
 public import RealCliffordCH.Completeness.OneQubit
 public import RealCliffordCH.Completeness.TwoQubit
+public import RealCliffordCH.Completeness.AppendixC2
+public import RealCliffordCH.Algebraic.AppendixE1
+public import RealCliffordCH.Algebraic.AppendixA4Complete
 public import RealCliffordCH.Completeness.Encoding
 public import RealCliffordCH.Completeness.Decoding
 public import Mathlib.Tactic
@@ -153,26 +156,29 @@ theorem general_n_completeness {n : ℕ} (hn : 3 ≤ n) (M : GenP.Fig8Macros n h
     h88 (En n c1) (En n c2) heqv
   exact .trans (lemma_8_7 hn M h86 h1).symm (.trans hD (lemma_8_7 hn M h86 h2))
 
-/-- Explicit bundle of the external theorem (Theorem 4.4 of [17]) and the deep Appendix A.4/C.2/E
-lemmas parameterized by Theorem 8.9. Note that `n = 0` (`zero_qubit_completeness`) and `n = 1`
-(`one_qubit_completeness`), as well as Soundness (`QCEqv.sound`), Lemma 4.5, Lemma 5.1,
-Lemma 7.4, Remark 1, Remark 3, and the Reidemeister–Schreier theorem (`rs_complete_P`) are
-ALL proved unconditionally with ZERO hypotheses and ZERO `sorry`s! -/
+/-- Explicit bundle of the external cited theorem (Theorem 4.4 of Fang–Heunen–Kaarsgaard [17])
+and the remaining two circuit-decoding Appendix E.4–E.5 lemmas parameterized by Theorem 8.9.
+
+ALL algebraic parts of the paper — **zero internal algebraic hypotheses remain** — plus
+soundness, `n ≤ 2` completeness, and encoding soundness are proved **unconditionally** with
+ZERO `sorry`s and wired directly into `theorem_8_9_completeness`:
+- Soundness (`QCEqv.sound`, `QCEqv.sound_complex`),
+- `n = 0` completeness (`zero_qubit_completeness`) and `n = 1` completeness (`one_qubit_completeness`),
+- Appendix A.2 (`GenG.EqvFig7.lemma_A_1`, `proposition_4_8_complete`),
+- Appendix A.3 (Reidemeister–Schreier `GenP.rs_complete_P`),
+- Appendix A.4.1 / E.1 (`GenP.canonFig8Macros`),
+- **Appendix A.4.2 / Theorem 4.10** (`GenP.AppendixA4.theorem_4_10_completeness_fig8`),
+- Appendix B (2-qubit string-diagram calculus) & Appendix C.2 (`AppendixC2.lemma_7_5`),
+- Section 8 encoding soundness (`En_sound : ∀ n, 3 ≤ n → EnSoundAt n`),
+- Lemma 4.5, Lemma 5.1, Lemma 7.4, Lemma 8.7, Remark 1, and Remark 3. -/
 structure CompletenessHypotheses where
-  /-- External cited Theorem 4.4 of Fang–Heunen–Kaarsgaard [17] for `N = 4`. -/
-  fig6_complete_4 : GenG.CompletenessFig6 4
-  /-- Appendix C.2 (Lemma 7.5): soundness of `D2` w.r.t. Figure 6 on 2 qubits. -/
-  lemma_7_5 : Lemma7_5
-  /-- Appendix E.1 macros `Σ_{a,b,c,d}, Σ'_{a,b,c,d}, W_1, W_2` for each `n ≥ 3`. -/
-  fig8_macros : ∀ (n : ℕ) (hn : 3 ≤ n), GenP.Fig8Macros n hn
-  /-- Appendix A.4 (Theorem 4.10): completeness of Figure 8 for `𝒫_{2^n}*` (`n ≥ 3`). -/
-  fig8_complete : ∀ (n : ℕ) (hn : 3 ≤ n), GenP.CompletenessFig8 hn (fig8_macros n hn)
-  /-- Section 8: semantic preservation of `En` in the Gray-code basis (`n ≥ 3`). -/
-  en_sound : ∀ (n : ℕ), 3 ≤ n → EnSoundAt n
+  /-- External cited Theorem 4.4 of Fang–Heunen–Kaarsgaard [17]: completeness of Figure 6
+  for `𝒢_N*` (`N ≥ 2`), instantiated at `N = 4` (for `n = 2`) and `N = 2^n` (for `n ≥ 3`). -/
+  fig6_complete : ∀ N : ℕ, 2 ≤ N → GenG.CompletenessFig6 N
   /-- Appendix E.4 (Lemma 8.6): `QC ⊢ D(E_{k,l}(C')) = id_k ⊗ C ⊗ id_l` (`n ≥ 3`). -/
-  lemma_8_6 : ∀ (n : ℕ) (hn : 3 ≤ n), Lemma8_6 n hn (fig8_macros n hn)
+  lemma_8_6 : ∀ (n : ℕ) (hn : 3 ≤ n), Lemma8_6 n hn (GenP.canonFig8Macros n hn)
   /-- Appendix E.5 (Lemma 8.8): `w1 ≈ w2 → QC ⊢ D(w1) = D(w2)` (`n ≥ 3`). -/
-  lemma_8_8 : ∀ (n : ℕ) (hn : 3 ≤ n), Lemma8_8 n hn (fig8_macros n hn)
+  lemma_8_8 : ∀ (n : ℕ) (hn : 3 ≤ n), Lemma8_8 n hn (GenP.canonFig8Macros n hn)
 
 /-- **Theorem 8.9 (Main Completeness Theorem for Real-Clifford+CH Quantum Circuits, ALL `n : ℕ`)**:
 For EVERY number of qubits `n : ℕ` and any two well-typed `n`-qubit circuits `c1, c2`,
@@ -181,11 +187,13 @@ theorem theorem_8_9_completeness (H : CompletenessHypotheses) (n : ℕ) : Comple
   match n with
   | 0 => exact fun _ _ h1 h2 _ => zero_qubit_completeness h1 h2
   | 1 => exact fun _ _ h1 h2 hsem => one_qubit_completeness h1 h2 hsem
-  | 2 => exact lemma_7_6_two_qubit_completeness H.fig6_complete_4 H.lemma_7_5
+  | 2 => exact AppendixC2.two_qubit_completeness_from_fig6 (H.fig6_complete 4 (by omega))
   | n + 3 =>
     have hn : 3 ≤ n + 3 := by omega
-    exact general_n_completeness hn (H.fig8_macros (n + 3) hn)
-      (H.fig8_complete (n + 3) hn) (H.en_sound (n + 3) hn)
+    have hN : 2 ≤ 2 ^ (n + 3) := by have := GenP.eight_le_two_pow hn; omega
+    exact general_n_completeness hn (GenP.canonFig8Macros (n + 3) hn)
+      (GenP.AppendixA4.theorem_4_10_completeness_fig8 hn (H.fig6_complete (2 ^ (n + 3)) hN))
+      (En_sound (n + 3) hn)
       (H.lemma_8_6 (n + 3) hn) (H.lemma_8_8 (n + 3) hn)
 
 /-- **Theorem 8.9 (Complex Semantics Form)**:

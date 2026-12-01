@@ -430,15 +430,17 @@ def canonW1 {n : ℕ} (hn : 3 ≤ n) (a b c d : Fin (2 ^ n)) : WordP (2 ^ n) :=
     (canonSigma hn a b e f ++ [genH0132 hn] ++ canonSigma' hn a b e f) ++
     (canonSigma hn e f c d ++ [genH0132 hn] ++ canonSigma' hn e f c d)
 
-/-- Explicit second macro `W₂(a, b, c, d)` (splitting via two disjoint indices `e ≠ f ∉ {a, b, c, d}`). -/
+/-- Explicit second macro `W₂(a, b, c, d)` (unified with `canonW1`: single `genH0132` conjugation
+for all distinct 4-tuples, and disjoint-pair split otherwise). -/
 def canonW2 {n : ℕ} (hn : 3 ≤ n) (a b c d : Fin (2 ^ n)) : WordP (2 ^ n) :=
-  let ⟨(e, f), _⟩ := findTwoDisjoint hn a b c d
-  (canonSigma hn a b e f ++ [genH0132 hn] ++ canonSigma' hn a b e f) ++
-  (canonSigma hn e f c d ++ [genH0132 hn] ++ canonSigma' hn e f c d)
+  canonW1 hn a b c d
 
-theorem canonW2_sound {n : ℕ} (hn : 3 ≤ n) (a b c d : Fin (2 ^ n)) (hab : a ≠ b) (hcd : c ≠ d) :
-    evalWordP (canonW2 hn a b c d) = evalWordP [.HH a b c d hab hcd] := by
-  unfold canonW2
+private theorem canonW_split_sound {n : ℕ} (hn : 3 ≤ n) (a b c d : Fin (2 ^ n))
+    (hab : a ≠ b) (hcd : c ≠ d) :
+    let ⟨(e, f), _⟩ := findTwoDisjoint hn a b c d
+    evalWordP ((canonSigma hn a b e f ++ [genH0132 hn] ++ canonSigma' hn a b e f) ++
+      (canonSigma hn e f c d ++ [genH0132 hn] ++ canonSigma' hn e f c d)) =
+    evalWordP [.HH a b c d hab hcd] := by
   obtain ⟨⟨e, f⟩, hef, hea, heb, hec, hed, hfa, hfb, hfc, hfd⟩ := findTwoDisjoint hn a b c d
   dsimp only
   rw [evalWordP_append,
@@ -459,18 +461,28 @@ theorem canonW1_sound {n : ℕ} (hn : 3 ≤ n) (a b c d : Fin (2 ^ n)) (hab : a 
   unfold canonW1
   split_ifs with h
   · exact canonSigma_sound hn a b c d hab h.1 h.2.1 h.2.2.1 h.2.2.2 hcd
-  · exact canonW2_sound hn a b c d hab hcd
+  · exact canonW_split_sound hn a b c d hab hcd
+
+theorem canonW2_sound {n : ℕ} (hn : 3 ≤ n) (a b c d : Fin (2 ^ n)) (hab : a ≠ b) (hcd : c ≠ d) :
+    evalWordP (canonW2 hn a b c d) = evalWordP [.HH a b c d hab hcd] :=
+  canonW1_sound hn a b c d hab hcd
 
 /-- **Complete, Unconditional, Zero-`sorry` Inhabitant of `Fig8Macros n hn` for ALL `n ≥ 3`!**
 Eliminates `fig8_macros` from `CompletenessHypotheses` across all dimensions `2^n ≥ 8`. -/
 def canonFig8Macros (n : ℕ) (hn : 3 ≤ n) : Fig8Macros n hn where
   sigma := canonSigma hn
   sigma' := canonSigma' hn
+  sigma_no_HH := fun a b c d g hg => by
+    have h := canonSigma_hasNoHH hn a b c d g hg
+    cases g <;> simp_all [GenP.isHH]
+  sigma'_no_HH := fun a b c d g hg => by
+    have h := canonSigma'_hasNoHH hn a b c d g hg
+    cases g <;> simp_all [GenP.isHH]
   sigma_sound := canonSigma_sound hn
   W1 := canonW1 hn
   W2 := canonW2 hn
-  W1_sound := canonW1_sound hn
-  W2_sound := canonW2_sound hn
+  W1_sound := fun a b c d hab hcd _ => canonW1_sound hn a b c d hab hcd
+  W2_sound := fun a b c d hab hcd _ => canonW2_sound hn a b c d hab hcd
 
 /-! ### 4. Appendix A.4.2: Derived Algebraic Equations inside `EqvFig8` -/
 
