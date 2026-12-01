@@ -21,20 +21,10 @@ from typing import Any, Sequence
 
 from qsqrt2 import (
     CH,
-    CH_TOP_WHITE,
-    CH_UP,
-    CH_UP_BOT_WHITE,
     CNOT,
-    CNOT_TOP_WHITE,
-    CNOT_UP,
-    CNOT_UP_BOT_WHITE,
     CZ,
-    CZ_BOT_WHITE,
-    CZ_BOTH_WHITE,
-    CZ_TOP_WHITE,
     EMPTY,
     H,
-    ID1,
     PP,
     SWAP,
     X,
@@ -50,10 +40,8 @@ from qsqrt2 import (
     mcXZ,
     mcZ_anc,
     mcZX,
-    par,
     place,
     power,
-    seq,
 )
 
 

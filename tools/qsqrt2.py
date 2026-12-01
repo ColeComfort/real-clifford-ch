@@ -407,7 +407,6 @@ def verify_all_shortcuts_and_axioms() -> None:
         for x in range(N):
             if (x >> 2) == ((1 << k) - 1):
                 b = (x >> 1) & 1
-                a = x & 1
                 x0 = (x & ~2)
                 x1 = (x | 2)
                 exp_h[x0][x] = INV_SQRT2

@@ -572,6 +572,311 @@ class TestSection8EncodingDecoding(unittest.TestCase):
         exp2 = qs.mat_mul(pa.mat_gen_H(8, 0, 1), pa.mat_gen_H(8, 7, 6))
         self.assertEqual(got2, exp2, "Gray-box 2 (j1=0, j2=2) mismatch!")
 
+    @staticmethod
+    def gray_inv(n: int, bits: list[int]) -> int:
+        g = 0
+        for b in bits:
+            g = (g << 1) | b
+        a = 0
+        while g:
+            a ^= g
+            g >>= 1
+        return a
+
+    @classmethod
+    def all_bits(cls, m: int) -> list[list[int]]:
+        if m == 0:
+            return [[]]
+        sub = cls.all_bits(m - 1)
+        return [[0] + s for s in sub] + [[1] + s for s in sub]
+
+    @staticmethod
+    def move_down(n: int, i: int, j: int) -> qs.Circ:
+        if j <= i:
+            return qs.id_n(n)
+        return qs.chain(n, [qs.swap_adj(n, i + d) for d in range(j - i)])
+
+    @staticmethod
+    def move_up(n: int, i: int, j: int) -> qs.Circ:
+        if j <= i:
+            return qs.id_n(n)
+        return qs.chain(n, [qs.swap_adj(n, i + d) for d in reversed(range(j - i))])
+
+    @classmethod
+    def place_mc1_lean(cls, n: int, k: int, x: list[int], y: list[int], body: qs.Circ) -> qs.Circ:
+        return qs.chain(n, [cls.move_down(n, k, n - 1), cls.conj_ctrl(n, x + y, body), cls.move_up(n, k, n - 1)])
+
+    @classmethod
+    def place_mcH_Hbox(cls, n: int, j1: int, j2: int, x: list[int], y: list[int], z: list[int]) -> qs.Circ:
+        return qs.chain(n, [
+            cls.move_down(n, j2, n - 1),
+            cls.move_down(n, j1, n - 2),
+            cls.conj_ctrl(n, x + y + z, qs.mcH_anc(n - 2)),
+            cls.move_up(n, j1, n - 2),
+            cls.move_up(n, j2, n - 1),
+        ])
+
+    @classmethod
+    def place_mcH_boxH(cls, n: int, j1: int, j2: int, x: list[int], y: list[int], z: list[int]) -> qs.Circ:
+        return qs.chain(n, [
+            cls.move_down(n, j1, n - 1),
+            cls.move_down(n, j2 - 1, n - 2),
+            cls.conj_ctrl(n, x + y + z, qs.mcH_anc(n - 2)),
+            cls.move_up(n, j2 - 1, n - 2),
+            cls.move_up(n, j1, n - 1),
+        ])
+
+    @classmethod
+    def mcH_0132(cls, n: int) -> qs.Circ:
+        return cls.conj_ctrl(
+            n, [0] * (n - 2),
+            qs.chain(n, [qs.swap_adj(n, n - 2), qs.mcH_anc(n - 2), qs.swap_adj(n, n - 2)]),
+        )
+
+    @classmethod
+    def find_gray_box1(cls, n: int, a: int, b: int, c: int, d: int) -> tuple[int, int] | None:
+        ga, gb, gc, gd = cls.gray_bits(n, a), cls.gray_bits(n, b), cls.gray_bits(n, c), cls.gray_bits(n, d)
+        for j1 in range(n):
+            for j2 in range(j1 + 1, n):
+                if (
+                    ga[j1] == 0 and ga[j2] == 0 and gb[j1] == 1 and gb[j2] == 0
+                    and gc[j1] == 0 and gc[j2] == 1 and gd[j1] == 1 and gd[j2] == 1
+                    and all(gb[i] == ga[i] and gc[i] == ga[i] and gd[i] == ga[i] for i in range(n) if i not in (j1, j2))
+                ):
+                    return (j1, j2)
+        return None
+
+    @classmethod
+    def find_gray_box2(cls, n: int, a: int, b: int, c: int, d: int) -> tuple[int, int] | None:
+        ga, gb, gc, gd = cls.gray_bits(n, a), cls.gray_bits(n, b), cls.gray_bits(n, c), cls.gray_bits(n, d)
+        for j1 in range(n):
+            for j2 in range(j1 + 1, n):
+                if (
+                    ga[j1] == 0 and ga[j2] == 0 and gb[j1] == 0 and gb[j2] == 1
+                    and gc[j1] == 1 and gc[j2] == 0 and gd[j1] == 1 and gd[j2] == 1
+                    and all(gb[i] == ga[i] and gc[i] == ga[i] and gd[i] == ga[i] for i in range(n) if i not in (j1, j2))
+                ):
+                    return (j1, j2)
+        return None
+
+    @staticmethod
+    def even_transp4(a: int, b: int, c: int, d: int) -> list[tuple[int, int]]:
+        def swap_apply(u: int, v: int, x: int) -> int:
+            return v if x == u else (u if x == v else x)
+
+        def opt(u: int, v: int) -> list[tuple[int, int]]:
+            return [] if u == v else [(u, v)]
+
+        t0 = opt(0, a)
+        def p0(x: int) -> int:
+            return swap_apply(0, a, x)
+        t1 = opt(p0(1), b)
+        def p1(x: int) -> int:
+            return swap_apply(p0(1), b, p0(x))
+        t2 = opt(p1(3), c)
+        def p2(x: int) -> int:
+            return swap_apply(p1(3), c, p1(x))
+        t3 = opt(p2(2), d)
+        raw = t3 + t2 + t1 + t0
+        if len(raw) % 2 == 1:
+            raw = raw + [(4, 5)]
+        return raw
+
+    @classmethod
+    def dn_gen(cls, n: int, g: tuple) -> qs.Circ:
+        tag = g[0]
+        if tag == "negNeg":
+            return cls.dn_neg_neg(n, g[1], g[2])
+        if tag == "negX":
+            return cls.dn_neg_x(n, g[1], g[2], g[3])
+        if tag == "XX":
+            return qs.seq(cls.dn_neg_x(n, g[1], g[1], g[2]), cls.dn_neg_x(n, g[2], g[3], g[4]))
+        if tag == "HH":
+            a, b, c, d = g[1], g[2], g[3], g[4]
+            if len({a, b, c, d}) == 4:
+                ga = cls.gray_bits(n, a)
+                gb1 = cls.find_gray_box1(n, a, b, c, d)
+                if gb1 is not None:
+                    j1, j2 = gb1
+                    return cls.place_mcH_Hbox(n, j1, j2, list(ga[:j1]), list(ga[j1 + 1 : j2]), list(ga[j2 + 1 :]))
+                gb2 = cls.find_gray_box2(n, a, b, c, d)
+                if gb2 is not None:
+                    j1, j2 = gb2
+                    return cls.place_mcH_boxH(n, j1, j2, list(ga[:j1]), list(ga[j1 + 1 : j2]), list(ga[j2 + 1 :]))
+                ts = cls.even_transp4(a, b, c, d)
+                sig = [("XX", ts[i][0], ts[i][1], ts[i + 1][0], ts[i + 1][1]) for i in range(0, len(ts), 2)]
+                rts = list(reversed(ts))
+                sigp = [("XX", rts[i][0], rts[i][1], rts[i + 1][0], rts[i + 1][1]) for i in range(0, len(rts), 2)]
+                return qs.seq(cls.dn_word(n, sig), qs.seq(cls.mcH_0132(n), cls.dn_word(n, sigp)))
+            avail = [x for x in range(1 << n) if x not in (a, b, c, d)]
+            e, f = avail[0], avail[1]
+            return qs.seq(cls.dn_gen(n, ("HH", a, b, e, f)), cls.dn_gen(n, ("HH", e, f, c, d)))
+        raise ValueError(f"Unknown GenP tuple: {g}")
+
+    @classmethod
+    def dn_word(cls, n: int, w: list[tuple]) -> qs.Circ:
+        acc = qs.id_n(n)
+        for g in reversed(w):
+            acc = qs.seq(cls.dn_gen(n, g), acc)
+        return acc
+
+    def test_appendix_d_multi_controlled_laws(self) -> None:
+        # Exact Q(sqrt(2)) verification of all 5 fields of AppendixDMultiControlledLaws
+        for k in range(4):
+            mz = qs.mcZ_anc(k)
+            self.assertEqual(qs.seq(mz, mz).sem(), qs.id_n(k + 1).sem(), f"mcZ_anc_invol({k}) failed")
+            self.assertEqual(qs.seq(qs.mcZX(k), qs.mcXZ(k)).sem(), qs.id_n(k + 1).sem(), f"mcZX_mcXZ_inv({k}) failed")
+            for i in range(max(0, k - 1)):
+                sw = qs.swap_adj(k + 1, i)
+                self.assertEqual(qs.chain(k + 1, [sw, mz, sw]).sem(), mz.sem(), f"mcZ_anc_swap_ctrl({k},{i}) failed")
+            flip = qs.place(k + 2, k, qs.X)
+            mz1 = qs.mcZ_anc(k + 1)
+            self.assertEqual(
+                qs.seq(qs.chain(k + 2, [flip, mz1, flip]), mz1).sem(),
+                qs.par(mz, qs.ID1).sem(),
+                f"mcZ_anc_merge_ctrl({k}) failed",
+            )
+        for k in range(3):
+            mh = qs.mcH_anc(k)
+            self.assertEqual(qs.seq(mh, mh).sem(), qs.id_n(k + 2).sem(), f"mcH_anc_invol({k}) failed")
+
+    def test_lemma_8_4_and_8_5_all_n3(self) -> None:
+        for k in range(3):
+            rem = 2 - k
+            for x in self.all_bits(k):
+                for y in self.all_bits(rem):
+                    a = self.gray_inv(3, x + [0] + y)
+                    b = self.gray_inv(3, x + [1] + y)
+                    self.assertEqual(
+                        self.dn_neg_neg(3, a, b).sem(),
+                        self.place_mc1_lean(3, k, x, y, qs.mcZ_anc(2)).sem(),
+                    )
+                    self.assertEqual(
+                        self.dn_neg_x(3, a, a, b).sem(),
+                        self.place_mc1_lean(3, k, x, y, qs.mcXZ(2)).sem(),
+                    )
+                    self.assertEqual(
+                        self.dn_neg_x(3, b, a, b).sem(),
+                        self.place_mc1_lean(3, k, x, y, qs.mcZX(2)).sem(),
+                    )
+
+    def test_lemma_8_6_all_12_placements_n3(self) -> None:
+        def enc_z(k: int, rem: int) -> list[tuple]:
+            if rem >= 1:
+                return [("negNeg", self.gray_inv(3, x + [1, 0] + y), self.gray_inv(3, x + [1, 1] + y))
+                        for x in self.all_bits(k) for y in self.all_bits(rem - 1)]
+            return [("negNeg", self.gray_inv(3, x + [0, 1]), self.gray_inv(3, x + [1, 1]))
+                    for x in self.all_bits(k - 1)]
+
+        def enc_cz(k: int, rem: int) -> list[tuple]:
+            if rem >= 1:
+                return [("negNeg", self.gray_inv(3, x + [1, 1, 0] + y), self.gray_inv(3, x + [1, 1, 1] + y))
+                        for x in self.all_bits(k) for y in self.all_bits(rem - 1)]
+            return [("negNeg", self.gray_inv(3, x + [0, 1, 1]), self.gray_inv(3, x + [1, 1, 1]))
+                    for x in self.all_bits(k - 1)]
+
+        def enc_h(k: int, rem: int) -> list[tuple]:
+            if rem >= 1:
+                return [("HH", self.gray_inv(3, x + [0, 0] + y), self.gray_inv(3, x + [1, 0] + y),
+                         self.gray_inv(3, x + [0, 1] + y), self.gray_inv(3, x + [1, 1] + y))
+                        for x in self.all_bits(k) for y in self.all_bits(rem - 1)]
+            return [("HH", self.gray_inv(3, x + [0, 0]), self.gray_inv(3, x + [0, 1]),
+                     self.gray_inv(3, x + [1, 0]), self.gray_inv(3, x + [1, 1]))
+                    for x in self.all_bits(k - 1)]
+
+        def enc_ch(k: int, rem: int) -> list[tuple]:
+            if rem >= 1:
+                return [("HH", self.gray_inv(3, x + [1, 0, 0] + y), self.gray_inv(3, x + [1, 1, 0] + y),
+                         self.gray_inv(3, x + [1, 0, 1] + y), self.gray_inv(3, x + [1, 1, 1] + y))
+                        for x in self.all_bits(k) for y in self.all_bits(rem - 1)]
+            return [("HH", self.gray_inv(3, x + [0, 1, 0]), self.gray_inv(3, x + [0, 1, 1]),
+                     self.gray_inv(3, x + [1, 1, 0]), self.gray_inv(3, x + [1, 1, 1]))
+                    for x in self.all_bits(k - 1)]
+
+        def enc_swap(k: int, rem: int) -> list[tuple]:
+            pa_w = [("negX", self.gray_inv(3, x + [1, 1] + y), self.gray_inv(3, x + [1, 0] + y),
+                     self.gray_inv(3, x + [1, 1] + y))
+                    for x in self.all_bits(k) for y in self.all_bits(rem)]
+            pb_w = [("negX", self.gray_inv(3, x + [0, 1] + y), self.gray_inv(3, x + [0, 1] + y),
+                     self.gray_inv(3, x + [1, 1] + y))
+                    for x in self.all_bits(k) for y in self.all_bits(rem)]
+            return enc_cz(k, rem) + pa_w + pb_w + pa_w
+
+        placements = [
+            (0, qs.Z, enc_z(0, 2)), (1, qs.Z, enc_z(1, 1)), (2, qs.Z, enc_z(2, 0)),
+            (0, qs.H, enc_h(0, 2)), (1, qs.H, enc_h(1, 1)), (2, qs.H, enc_h(2, 0)),
+            (0, qs.CZ, enc_cz(0, 1)), (1, qs.CZ, enc_cz(1, 0)),
+            (0, qs.CH, enc_ch(0, 1)), (1, qs.CH, enc_ch(1, 0)),
+            (0, qs.SWAP, enc_swap(0, 1)), (1, qs.SWAP, enc_swap(1, 0)),
+        ]
+        for k, gate, word in placements:
+            self.assertEqual(self.dn_word(3, word).sem(), qs.place(3, k, gate).sem())
+
+    def test_dn3_hh_and_lemma_8_8_eq36_to_eq46(self) -> None:
+        # Verify DnHH across Gray-box 1, Gray-box 2, generic distinct (canonSigma), and non-distinct
+        for a, b, c, d in [(0, 1, 3, 2), (0, 3, 1, 2), (0, 2, 1, 5), (0, 1, 0, 1), (0, 1, 1, 2)]:
+            got = self.conj_gray(3, self.dn_gen(3, ("HH", a, b, c, d)).sem())
+            exp = qs.mat_mul(pa.mat_gen_H(8, a, b), pa.mat_gen_H(8, c, d))
+            self.assertEqual(got, exp, f"DnHH({a},{b},{c},{d}) semantic mismatch!")
+
+        # Verify Lemma 8.8 semantic preservation for Equations (39)-(46) at n=3
+        eqs = [
+            ("eq39", [("negNeg", 0, 1), ("HH", 0, 1, 3, 2)], [("HH", 0, 1, 3, 2), ("negNeg", 0, 1)]),
+            ("eq40", [("negNeg", 3, 4), ("HH", 0, 1, 3, 2)], [("HH", 0, 1, 3, 2), ("negNeg", 3, 4), ("negX", 2, 2, 3)]),
+            ("eq41", [("HH", 0, 1, 3, 2), ("HH", 0, 1, 3, 2)], []),
+            ("eq43", [("HH", 0, 1, 3, 2), ("HH", 3, 2, 4, 5)],
+             [("XX", 0, 3, 1, 2), ("HH", 3, 2, 4, 5), ("XX", 0, 3, 1, 2)]),
+            ("eq44", [("XX", 0, 3, 1, 2), ("HH", 0, 1, 3, 2)], [("HH", 0, 1, 3, 2), ("XX", 0, 3, 1, 2)]),
+            ("eq45", [("HH", 0, 1, 7, 6), ("HH", 0, 3, 1, 2), ("HH", 0, 1, 7, 6), ("negNeg", 0, 1), ("HH", 0, 3, 1, 2)],
+             [("HH", 0, 3, 1, 2), ("negNeg", 0, 1), ("HH", 0, 1, 7, 6), ("HH", 0, 3, 1, 2), ("HH", 0, 1, 7, 6)]),
+            ("eq46", [("HH", 0, 1, 7, 6), ("HH", 0, 3, 1, 2), ("HH", 3, 4, 2, 5), ("HH", 3, 2, 4, 5),
+                      ("HH", 7, 6, 4, 5), ("negNeg", 2, 3), ("HH", 3, 4, 2, 5), ("HH", 0, 3, 1, 2)],
+             [("HH", 0, 3, 1, 2), ("HH", 3, 4, 2, 5), ("negNeg", 2, 3), ("HH", 7, 6, 4, 5),
+              ("HH", 3, 2, 4, 5), ("HH", 3, 4, 2, 5), ("HH", 0, 3, 1, 2), ("HH", 0, 1, 7, 6)]),
+        ]
+        for label, lhs, rhs in eqs:
+            self.assertEqual(self.dn_word(3, lhs).sem(), self.dn_word(3, rhs).sem(), f"Lemma 8.8 {label} mismatch")
+
+    def test_dn4_placements_all_positions(self) -> None:
+        self.assertEqual(
+            self.conj_gray(4, self.mcH_0132(4).sem()),
+            qs.mat_mul(pa.mat_gen_H(16, 0, 1), pa.mat_gen_H(16, 3, 2)),
+        )
+        for j1 in range(4):
+            for j2 in range(j1 + 1, 4):
+                x = [(i + 1) % 2 for i in range(j1)]
+                y = [i % 2 for i in range(j2 - j1 - 1)]
+                z = [(i + 1) % 2 for i in range(3 - j2)]
+                a = self.gray_inv(4, x + [0] + y + [0] + z)
+                b1 = self.gray_inv(4, x + [1] + y + [0] + z)
+                c1 = self.gray_inv(4, x + [0] + y + [1] + z)
+                d = self.gray_inv(4, x + [1] + y + [1] + z)
+                self.assertEqual(
+                    self.conj_gray(4, self.place_mcH_Hbox(4, j1, j2, x, y, z).sem()),
+                    qs.mat_mul(pa.mat_gen_H(16, a, b1), pa.mat_gen_H(16, c1, d)),
+                )
+                self.assertEqual(
+                    self.conj_gray(4, self.place_mcH_boxH(4, j1, j2, x, y, z).sem()),
+                    qs.mat_mul(pa.mat_gen_H(16, a, c1), pa.mat_gen_H(16, b1, d)),
+                )
+        for k in range(4):
+            x = [(i + 1) % 2 for i in range(k)]
+            y = [i % 2 for i in range(3 - k)]
+            a = self.gray_inv(4, x + [0] + y)
+            b = self.gray_inv(4, x + [1] + y)
+            self.assertEqual(
+                self.conj_gray(4, self.place_mc1_lean(4, k, x, y, qs.mcZ_anc(3)).sem()),
+                qs.mat_mul(pa.mat_gen_neg(16, a), pa.mat_gen_neg(16, b)),
+            )
+            self.assertEqual(
+                self.conj_gray(4, self.place_mc1_lean(4, k, x, y, qs.mcXZ(3)).sem()),
+                qs.mat_mul(pa.mat_gen_neg(16, a), pa.mat_gen_X(16, a, b)),
+            )
+            self.assertEqual(
+                self.conj_gray(4, self.place_mc1_lean(4, k, x, y, qs.mcZX(3)).sem()),
+                qs.mat_mul(pa.mat_gen_neg(16, b), pa.mat_gen_X(16, a, b)),
+            )
+
 
 class TestPdfPipelineSynthetic(unittest.TestCase):
     """Directly exercises the PDF span reconstructor (parse_algebraic) and TikZ vector-primitive

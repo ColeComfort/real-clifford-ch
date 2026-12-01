@@ -4,11 +4,10 @@ Clément (2026), 'A Complete Equational Theory for Real-Clifford+CH Quantum Circ
 """
 from __future__ import annotations
 from dataclasses import dataclass
-import json
 import re
 from typing import Sequence
 
-from qsqrt2 import QSqrt2, ZERO, ONE, NEG_ONE, INV_SQRT2, NEG_INV_SQRT2, Matrix, mat_id, mat_mul
+from qsqrt2 import ZERO, ONE, NEG_ONE, INV_SQRT2, NEG_INV_SQRT2, Matrix, mat_id, mat_mul
 
 
 # ---------------------------------------------------------------------------
@@ -531,7 +530,7 @@ def extract_equations_from_pdf_page(pdf_path: str, page_num_1based: int) -> list
     equations: list[AlgEquation] = []
     # Match each label to its horizontal/vertical equation band
     for lb in labels:
-        lx0, ly0, lx1, ly1 = lb["bbox"]
+        lx0, ly0, _lx1, ly1 = lb["bbox"]
         lyc = 0.5 * (ly0 + ly1)
         label_str = lb["text"].strip()
 
@@ -563,10 +562,6 @@ def extract_equations_from_pdf_page(pdf_path: str, page_num_1based: int) -> list
             t = sp["text"].strip()
             return t in ("see", "caption", "odd", "even") or "<" in t or "≠" in t or "≥" in t
 
-        right_of_ap = [
-            sp for sp in row1_spans
-            if sp["bbox"][0] > ap["bbox"][2] - 1.0 and not _is_condition_span(sp)
-        ]
         # Handle spans containing `≈` combined with following token like `≈(−`
         ap_text = ap["text"]
         ap_parts = ap_text.split("≈", 1)
