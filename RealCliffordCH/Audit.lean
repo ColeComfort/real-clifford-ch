@@ -30,6 +30,10 @@ public import RealCliffordCH.Completeness.AppendixC2
 public import RealCliffordCH.Completeness.Encoding
 public import RealCliffordCH.Completeness.Decoding
 public import RealCliffordCH.Completeness.GeneralCompleteness
+public import RealCliffordCH.Minimality.PlainPropReduction
+public import RealCliffordCH.Minimality.CancellativeS7
+public import RealCliffordCH.Minimality.SeparatingModels
+public import RealCliffordCH.Minimality.SpinIndependence
 
 @[expose] public section
 
@@ -304,6 +308,29 @@ theorem En3_sound_swap_1 :
 #print axioms RealCliffordCH.Circ.theorem_8_9_completeness_complex
 #print axioms RealCliffordCH.Circ.sound_and_complete_iff
 #print axioms RealCliffordCH.Audit.En3_sound_swap_1
+-- Minimality, Plain-PROP Reductions, 7-Axiom Cancellative Presentation & Spin(2^n) Independence
+#print axioms RealCliffordCH.Circ.Minimality.p13_derives_eq9
+#print axioms RealCliffordCH.Circ.Minimality.p13_derives_eq4
+#print axioms RealCliffordCH.Circ.Minimality.p13_derives_eq13
+#print axioms RealCliffordCH.Circ.Minimality.p13_derives_eq12
+#print axioms RealCliffordCH.Circ.Minimality.p13_derives_eq16
+#print axioms RealCliffordCH.Circ.Minimality.qcEqvP13_iff_qcEqv
+#print axioms RealCliffordCH.Circ.Minimality.qcEqvP13Prime_iff_qcEqv
+#print axioms RealCliffordCH.Circ.Minimality.qcEqvCZanc_iff_qcEqv
+#print axioms RealCliffordCH.Circ.Minimality.QCEqvS7.sound
+#print axioms RealCliffordCH.Circ.Minimality.QCEqvS7.sound_complex
+#print axioms RealCliffordCH.Circ.Minimality.s7_of_qcEqv_le4
+#print axioms RealCliffordCH.Circ.Minimality.s7_derives_eq19
+#print axioms RealCliffordCH.Circ.Minimality.s7_of_qcEqv
+#print axioms RealCliffordCH.Circ.Minimality.s7_sound_and_complete_iff
+#print axioms RealCliffordCH.Circ.Minimality.s7_sound_and_complete_complex_iff
+#print axioms RealCliffordCH.Circ.Minimality.all_cancellative_independences_S7
+#print axioms RealCliffordCH.Circ.Minimality.all_finite_independences_Fig4
+#print axioms RealCliffordCH.Circ.Minimality.all_finite_independences_P13p
+#print axioms RealCliffordCH.Circ.Minimality.eq19_not_derivable_from_other_arities
+#print axioms RealCliffordCH.Circ.Minimality.eq19_independent_of_fig4_rest
+#print axioms RealCliffordCH.Circ.Minimality.no_bounded_arity_complete_presentation
+#print axioms RealCliffordCH.Circ.Minimality.mcZ_anc_invol_not_derivable_from_other_arities
 
 end RealCliffordCH.Audit
 

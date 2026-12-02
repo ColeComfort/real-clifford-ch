@@ -30,6 +30,10 @@ public import RealCliffordCH.Completeness.AppendixC2
 public import RealCliffordCH.Completeness.Encoding
 public import RealCliffordCH.Completeness.Decoding
 public import RealCliffordCH.Completeness.GeneralCompleteness
+public import RealCliffordCH.Minimality.PlainPropReduction
+public import RealCliffordCH.Minimality.CancellativeS7
+public import RealCliffordCH.Minimality.SeparatingModels
+public import RealCliffordCH.Minimality.SpinIndependence
 public import RealCliffordCH.Audit
 
 @[expose] public section
