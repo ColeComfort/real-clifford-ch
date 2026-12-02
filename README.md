@@ -10,10 +10,38 @@ Lean 4 (`v4.36.0` + Mathlib `v4.36.0`) formalization and companion Python algebr
 
 ## Guarantees & Audit Status
 
-- **Zero `sorry`s**, **zero `native_decide`**, and **zero custom `axiom` declarations** across the entire Lean 4 codebase.
-- Verified by [`RealCliffordCH/Audit.lean`](RealCliffordCH/Audit.lean) (`#print axioms` on 29 main theorems): every theorem depends **only** on Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`).
+- **Zero `sorry`s**, **zero `admit`s**, **zero `native_decide`**, **zero custom `axiom` declarations**, and **zero compiler warnings** across all **36 Lean 4 modules** (6,494 Lake build jobs).
+- Verified by [`RealCliffordCH/Audit.lean`](RealCliffordCH/Audit.lean) (`#print axioms` on **89** main theorems): every theorem depends **only** on Lean's standard axioms (`propext`, `Classical.choice`, `Quot.sound`).
 - Kernel-checked exact $\mathbb{Q}(\sqrt{2})$ matrix arithmetic via a pure `Int`/`Nat` dyadic representation (`Dyadic2`, `MatL`, `FunMat`) with soundness bridge proofs (`MatRepresents`, `FunRepresents`)—no floating point and no `native_decide`.
-- Full honest separation between **unconditionally proved theorems** and **explicitly parameterized hypotheses** (`CompletenessHypotheses` in `GeneralCompleteness.lean`) for the external cited theorem (Theorem 4.4 of [17]) and the 200+ pages of deep Appendix A.4, C.2, D, and E rewrite lemmas.
+- Full honest separation between **unconditionally proved theorems** and **explicitly parameterized hypotheses**: `CompletenessHypotheses` in [`GeneralCompleteness.lean`](RealCliffordCH/Completeness/GeneralCompleteness.lean) now contains only **3 fields**—the external cited Theorem 4.4 of Fang–Heunen–Kaarsgaard [17] (`fig6_complete`) and the two circuit-decoding lemmas (`lemma_8_6`, `lemma_8_8`). All algebraic appendices (A.2, A.3, A.4/Thm 4.10, E.1), 2-qubit completeness (B, C.2), encoding soundness (`En_sound`), Appendix D.1–D.6, and all axiom-reduction / minimality / `Spin(2^n)` independence results are **unconditionally proved** (see [`APPENDIX_PROGRESS.md`](APPENDIX_PROGRESS.md)).
+
+---
+
+## Axiom Reductions, Finite Cancellative Presentation & Minimality (`RealCliffordCH/Minimality/`)
+
+Beyond formalizing Clément (2026), this repository contains new, kernel-verified results reducing and analyzing the minimality of the Figure 4 equational theory, accompanied by a 6-page vector diagram catalog in **[`docs/real_clifford_ch_axioms.pdf`](docs/real_clifford_ch_axioms.pdf)**:
+
+| Presentation | Axioms | Infinite Schema | Extra Rule | Equivalence to Fig 4 | Kernel-Checked Independences |
+|---|---|---|---|---|---|
+| **Figure 4** (Clément 2026) | `(1)–(18)` (18) | `(19)_k` ($k \ge 4$) | Plain PROP | — | 11 finite + every `(19)_k` ($k \ge 4$) |
+| **`P13`** (`PlainPropReduction`) | `(1)–(3),(5)–(8),(10),(11),(14),(15),(17),(18)` (13) | `(19)_k` ($k \ge 4$) | Plain PROP | **Proved** (`qcEqvP13_iff_qcEqv`) | 11 of 13 finite + every `(19)_k` ($k \ge 4$) |
+| **`P13'`** (`PlainPropReduction`) | `P13` with 9-gate `(11')` & `P⊗P`-free `(18')` (13) | `(19)_k` ($k \ge 4$) | Plain PROP | **Proved** (`qcEqvP13Prime_iff_qcEqv`) | 10 finite + every `(19)_k` ($k \ge 4$) |
+| **`CZ-anc`** (`PlainPropReduction`) | `(1)–(18)` (or `P13`) | `(CZ-anc)_k` ($k \ge 4$) | Plain PROP | **Proved** (`qcEqvCZanc_iff_qcEqv`) | Same `Spin(2^n)` arity obstruction |
+| **`S7 + (Canc)`** (`CancellativeS7`) | **`(1),(6),(7),(8),(15),(17),(18)` (7 finite!)** | **None (eliminated!)** | Wire cancellation `(Canc)` | **Proved** (`s7_of_qcEqv`, `QCEqvS7.sound`) | **5 of 7** (`(6),(7),(8),(15),(18)`); `(1),(17)` open |
+
+### Lean Modules in `RealCliffordCH/Minimality/`
+
+1. **[`PlainPropReduction.lean`](RealCliffordCH/Minimality/PlainPropReduction.lean)** *(4,310 LOC, unconditional)*
+   - Proves **5 axioms of Figure 4 are redundant** in a plain PROP: `(4)`, `(9)`, `(12)`, `(13)`, and `(16)` (`p13_derives_eq9`, `p13_derives_eq4`, `p13_derives_eq13`, `p13_derives_eq12`, `p13_derives_eq16`), yielding the 13-finite-axiom + `(19)` presentation **`P13`** (`qcEqvP13_iff_qcEqv`).
+   - Proves equivalence of **`P13'`** replacing `(11)` with a 9-gate `(11')` and `(18)` with a `P⊗P`-free `(18')` (`qcEqvP13Prime_iff_qcEqv`), and unconditional equivalence of replacing `(19)` with the `CZ`-ancilla schema `(CZ-anc)` (`qcEqvCZanc_iff_qcEqv`).
+2. **[`CancellativeS7.lean`](RealCliffordCH/Minimality/CancellativeS7.lean)** *(5,026 LOC, unconditional equivalence; completeness modulo `CompletenessHypotheses`)*
+   - Formalizes **`QCEqvS7`**: the **finite 7-axiom** presentation `PROP + (Canc) + {(1), (6), (7), (8), (15), (17), (18)}`, where `(Canc)` is monoidal wire cancellation (`id_1 ⊗ C = id_1 ⊗ D ⇒ C = D`).
+   - Gives a cycle-free derivation of all finite Figure 4 axioms `(1)–(18)` (`s7_of_qcEqv_le4`) and eliminates the **entire infinite schema `(19)_k` for all $k \ge 4$** inductively via wire cancellation (`s7_derives_eq19`), establishing `s7_of_qcEqv`, `QCEqvS7.sound`, `s7_sound_and_complete_iff`, and `s7_sound_and_complete_complex_iff`.
+3. **[`SeparatingModels.lean`](RealCliffordCH/Minimality/SeparatingModels.lean)** *(2,376 LOC, unconditional)*
+   - Constructs kernel-checked separating PROP models proving independence of **5 of the 7** axioms of `S7 + (Canc)` (`(6),(7),(8),(15),(18)` — `all_cancellative_independences_S7`; minimality of `(1)` and `(17)` remains open), **11 of the 13** finite axioms of `P13` / Figure 4 (`all_finite_independences_Fig4`), and **10** directly-separated axioms of `P13'` (`all_finite_independences_P13p`).
+4. **[`SpinIndependence.lean`](RealCliffordCH/Minimality/SpinIndependence.lean)** *(3,940 LOC, unconditional)*
+   - Constructs a purely algebraic `Spin(2^n)` separating PROP congruence via Mathlib's `CliffordAlgebra` (Householder Cartan–Dieudonné decomposition, `ker(spinProj) = {±1}`, trigonometric-free perfectness of $\mathrm{SO}(M)$ for $M \ge 3$, and canonical proper-subset lifts).
+   - Proves that every arity $k \ge 4$ of `(19)` is strictly independent of `(1)–(18)` and all other arities $j \ne k$ (`eq19_not_derivable_from_other_arities`, `eq19_independent_of_fig4_rest`), that **no bounded-arity plain-PROP presentation can be complete for Real-Clifford+CH** (`no_bounded_arity_complete_presentation`), and the analogous arity-by-arity independence for `mcZ_anc` involutions (`mcZ_anc_invol_not_derivable_from_other_arities`).
 
 ---
 
@@ -27,16 +55,17 @@ Lean 4 (`v4.36.0` + Mathlib `v4.36.0`) formalization and companion Python algebr
 | **Fig 3, $P \otimes P$, Def 2.4** (Multi-controlled $Z, ZX, XZ, H$ with ancillas) | `RealCliffordCH/Circuits/Shortcuts.lean`: `X`, `CNOT`, `PP`, `ZX`, `XZ`, `mcZ_anc`, `mcZX`, `mcXZ`, `mcH_anc`, `mcSignedZX`, `mcSignedXZ`, `conjCtrl`, **`evalMat_mcZ_anc` ($\forall k : \mathbb{N}$ by induction)** | **Proved** (unconditional) |
 | **Fig 4 (Axioms `(1)–(19)`), Proposition 3.1** (Soundness) | `RealCliffordCH/Circuits/EquationalTheory.lean`: `QCEqv`, `evalMat_PP`, `sound_eq1`..`sound_eq19` (incl. inductive `sound_eq19` for all $k$), `QCEqv.sound`, `QCEqv.sound_complex` | **Proved** (unconditional) |
 | **Def 4.1, 4.3, Fig 6, Lemma 4.5** ($\mathcal{G}_N^*, \mathcal{P}_N^*$, parity invariance) | `RealCliffordCH/Algebraic/TwoLevel.lean`: `GenG`, `WordG`, `EqvFig6`, `CompletenessFig6`, `EqvFig6.hParity_eq`, `EqvFig6.zxParity_eq`, `GenP`, `WordP`, `GenP.embed` | **Proved** (unconditional; external Thm 4.4 of [17] parameterized as `CompletenessFig6`) |
-| **Fig 7, Proposition 4.8, Appendix A.2** (Simplified $\mathcal{G}_N^*$ equations) | `RealCliffordCH/Algebraic/EquationalG.lean`: `EqvFig7`, `sound_d3_star_4`, `sound_d4_star_6`, `EqvFig7.sound`, `derives_e2`, `derives_e1`, `derives_a1`, `derives_c3`, `derives_c2`, `derives_c4`, `proposition_4_8_sound` | **Soundness & key A.2 derivations proved** (full completeness of Fig 7 follows from [17] + A.2) |
+| **Fig 7, Proposition 4.8, Appendix A.2** (Simplified $\mathcal{G}_N^*$ equations) | `RealCliffordCH/Algebraic/EquationalG.lean`, `AppendixA2.lean`: `EqvFig7`, `EqvFig7.sound`, `lemma_A_1`, `proposition_4_8_sound`, `proposition_4_8_complete` | **Proved** (unconditional reduction to [17]) |
 | **Appendix A.3 (Theorem A.3)** (Reidemeister–Schreier Theorem for Monoids) | `RealCliffordCH/Algebraic/ReidemeisterSchreier.lean`: `MonCong`, `RSData`, `rewriteFrom`, `RSData.RSCong`, `RSData.sound_and_complete` | **Proved** (unconditional, general theorem) |
-| **Appendix A.3.1, Fig 8 (`(20)–(46)`), Theorem 4.10** ($\mathcal{P}_{2^n}^*$ presentation) | `RealCliffordCH/Algebraic/EquationalP.lean`: `rsDataP`, `stepP_law`, `rs_complete_P` (full R–S completeness for $\mathcal{P}_N^*$), `Fig8Macros`, `EqvFig8`, `sound_eq39_8`..`sound_eq46_8`, `EqvFig8.sound`, `CompletenessFig8` | **R–S completeness & Fig 8 soundness proved** (Appendix A.4 simplification parameterized as `CompletenessFig8`) |
+| **Appendix A.3.1, A.4, E.1, Fig 8 (`(20)–(46)`), Theorem 4.10** ($\mathcal{P}_{2^n}^*$ presentation) | `RealCliffordCH/Algebraic/EquationalP.lean`, `AppendixE1.lean`, `AppendixA4.lean`, `AppendixA4Complete.lean`: `rs_complete_P`, `canonFig8Macros`, `zx_complete`, `HH_merge_all`, `HH_inv_all`, `αZ`, `αH`, `αH_αZ_comm`, `φ_eqvFig7`, **`theorem_4_10_completeness_fig8`** | **Proved** (unconditional reduction to [17]) |
 | **Section 5, Lemma 5.1, Section 6** (Sequentialized circuits `QC_seq`, `QC`, completeness monotonicity) | `RealCliffordCH/Circuits/SeqCircuits.lean`: `TypedCirc`, `SeqCirc`, `QCCirc`, `SeqCirc.toQC`, `SeqCirc.toQC_surjective`, `CompleteAt`, `lemma_5_1`, `lemma_5_1_pad` | **Proved** (unconditional) |
 | **Section 7, Lemma 7.1** (0-qubit & 1-qubit completeness via $D_8$ normal forms) | `RealCliffordCH/Completeness/OneQubit.lean`: `zero_qubit_completeness`, `nf1`, `qceqv_exists_nf1`, `nf1_evalMat_injective`, `one_qubit_completeness`, `one_qubit_completeness_complex` | **Proved** (unconditional) |
-| **Section 7, Defs 7.2–7.3, Lemmas 7.4–7.6, Lemma 4.7 ($n=2$)** | `RealCliffordCH/Completeness/TwoQubit.lean`: `E2kl`, `E2`, `E2kl_sound`, `E2_sound`, `D2Gen`, `D2`, `D2Gen_sound`, `D2_sound`, `lemma_4_7_two_qubit`, **`lemma_7_4`**, key `lemma_7_5_*` cases, `lemma_7_6_two_qubit_completeness` | **`E2`/`D2` soundness, Lemma 4.7 ($n=2$), Lemma 7.4, & Lemma 7.6 architecture proved** (full Appendix C.2 `Lemma7_5` parameterized) |
+| **Section 7, Appendices B & C.2** (2-qubit completeness, Lemmas 7.4–7.6) | `RealCliffordCH/Circuits/AppendixB.lean`, `Completeness/TwoQubit.lean`, `Completeness/AppendixC2.lean`: `E2_sound`, `D2_sound`, `lemma_4_7_two_qubit`, `lemma_7_4`, **`AppendixC2.lemma_7_5`**, **`two_qubit_completeness_from_fig6`**, `lemma_7_6_two_qubit_completeness` | **Proved** (unconditional reduction to [17]) |
+| **Appendix D.1–D.6** (Multi-controlled gate laws, Eqs `(117)–(314)`) | `RealCliffordCH/Circuits/WireRouting.lean`, `AppendixD.lean`, `AppendixD3.lean`, `AppendixD4.lean`, `AppendixDGeneral{,2,3,4}.lean`: `eq130`, `eq146`–`eq147`, `eq166`–`eq167`, `eq246`, `eq301`, `eq307`–`eq314` | **Proved** (unconditional; D.7–D.9 in progress) |
 | **Section 8, Def 8.1, Footnote 7** (Gray code $G_n$) | `RealCliffordCH/Algebraic/GrayCode.lean`: `grayBits`, `grayInv`, `grayEquiv`, `grayBits_succ_diff`, `binBits` | **Proved** (unconditional) |
-| **Section 8, Def 8.2** (General $n$-qubit encoding $E_{k,\ell}, E$) | `RealCliffordCH/Completeness/Encoding.lean`: `binEquiv`, `grayToBin`, `conjGray`, `Enkl`, `En`, `En_seqEqv_eq`, `EnSeq`, `EnSoundAt`; + 12 kernel-verified 3-qubit `En3_sound_*` theorems in `Audit.lean` | **Defined, `SeqEqv`-invariance proved, all 12 3-qubit gates kernel-verified** (general $n$ `EnSoundAt` parameterized) |
+| **Section 8, Def 8.2** (General $n$-qubit encoding $E_{k,\ell}, E$) | `RealCliffordCH/Completeness/Encoding.lean`: `binEquiv`, `grayToBin`, `conjGray`, `Enkl`, `En`, `En_seqEqv_eq`, **`Enkl_sound`**, **`En_sound`** ($\forall n \ge 3$); + 12 kernel-verified 3-qubit `En3_sound_*` checks in `Audit.lean` | **Proved** (unconditional for all $n \ge 3$) |
 | **Section 8, Def 8.3** (General $n$-qubit decoding $D$) | `RealCliffordCH/Completeness/Decoding.lean`: `placeMc1`, `placeMcH_Hbox`, `placeMcH_boxH`, `mcH_0132`, `grayDiffPos`, `findGrayBox1`, `findGrayBox2`, `DnNegNeg`, `DnNegX`, `DnXX`, `DnHH`, `Dn`, `hasType_Dn`, `Dn_append` | **Defined & typing/homomorphism proved** (3-qubit semantics verified in `tools/test_parsers.py`) |
-| **Section 8, Lemmas 8.4–8.8, Theorem 8.9** (Main Completeness Theorem) | `RealCliffordCH/Completeness/GeneralCompleteness.lean`: `Lemma8_4`, `Lemma8_5`, `Lemma8_6`, **`lemma_8_7`**, `Lemma8_8`, `lemma_4_7_general`, `AppendixDMultiControlledLaws`, `general_n_completeness`, `CompletenessHypotheses`, `theorem_8_9_completeness`, `theorem_8_9_completeness_complex`, `sound_and_complete_iff` | **Proved** unconditionally for $n=0, 1$, and conditionally on `CompletenessHypotheses` for $n \ge 2$ |
+| **Section 8, Lemmas 8.4–8.8, Theorem 8.9** (Main Completeness Theorem) | `RealCliffordCH/Completeness/GeneralCompleteness.lean`: `Lemma8_4`, `Lemma8_5`, `Lemma8_6`, **`lemma_8_7`**, `Lemma8_8`, `general_n_completeness`, `CompletenessHypotheses`, `theorem_8_9_completeness`, `theorem_8_9_completeness_complex`, `sound_and_complete_iff` | **Proved** unconditionally for $n=0, 1$, modulo [17] for $n=2$, and modulo `{fig6_complete, lemma_8_6, lemma_8_8}` for $n \ge 3$ |
 
 ---
 
@@ -54,7 +83,7 @@ Lean 4 (`v4.36.0` + Mathlib `v4.36.0`) formalization and companion Python algebr
 ## Building & Running Tests
 
 ```bash
-# Build and kernel-verify all 17 Lean 4 modules (including axiom audit)
+# Build and kernel-verify all 36 Lean 4 modules (including 89-theorem axiom audit)
 lake build
 
 # Run exact Q(sqrt(2)) verification of shortcuts & Axioms (1)-(19)
