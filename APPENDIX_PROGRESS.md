@@ -53,19 +53,29 @@ All algebraic appendices of the paper are now **100% proved** with **zero intern
    - Appendix D.2 (3-qubit derived equations from Eqs `(12)–(18)`, including `qc_yang_baxter_swap`, complete 3-qubit `mcZX2`/`mcXZ2` algebra, and `qc_mcXZ2_conj_id2_Z`).
    - Appendix D.5–D.8 partial laws: unconditional **`qc_mcZ_anc_comm_last_Z`** for ALL `k : ℕ`, base cases `qc_mcZ_anc_invol_{0,1,2}`, `qc_mcH_anc_invol_{0,1}`, `qc_mcZX_mcXZ_inv_{0,1,2}`, `qc_mcZ_anc_swap_ctrl_2`, `qc_mcZ_anc_merge_ctrl_{0,1}`, and general structural reductions `qc_mcZX_mcXZ_inv_of_mcZ_invol`, `qc_mcH_anc_invol_of_mcZ_PP`, `qc_mcZ_anc_swap_ctrl_lift`.
 
+7. **Appendix D.1–D.6 General Multi-Controlled Gate Laws (7 modules, 10,414 LOC)** — **BUILT & VERIFIED (0 errors, 0 warnings, 0 `sorry`)**
+   - **`RealCliffordCH/Circuits/WireRouting.lean`** (817 LOC): `QCCirc n` quotient group, `placeHom`, adjacent swaps `sAdj`, braid/commutation algebra, wire routing.
+   - **`RealCliffordCH/Circuits/AppendixD3.lean`** (2,057 LOC): full Appendix D.2 3-qubit derived laws (`eq117`–`eq147`, including Yang–Baxter `eq130` for `PP` and `eq146`/`eq147`).
+   - **`RealCliffordCH/Circuits/AppendixD4.lean`** (1,214 LOC): 4-qubit laws (`eq246`, `eq150`–`eq171`, `mcZ_anc 3` and `mcH_anc 2` involutions, control symmetries, and merges).
+   - **`RealCliffordCH/Circuits/AppendixDGeneral.lean`** (1,385 LOC) + **`AppendixDGeneral2.lean`** (1,810 LOC): `blockN`, `qMcZ_unfold`/`qMcZ_unfold_alt`, `qMcH_unfold`, `eq272`–`eq280`, `eq285`.
+   - **`RealCliffordCH/Circuits/AppendixDGeneral3.lean`** (1,724 LOC): `eq293`–`eq298`, `eq306`, full control symmetry **`eq307`** (`qMcZ`) and **`eq313`** (`qMcH`), and full involutions **`eq311`** (`qMcZ n ^ 2 = 1`) and **`eq312`** (`qMcH n ^ 2 = 1`) for all `n`.
+   - **`RealCliffordCH/Circuits/AppendixDGeneral4.lean`** (1,414 LOC): **`eq301`**, full positive/negative control merges **`eq309`** (`qMcZ`) and **`eq310`** (`qMcH`), and general ancilla-wire commutation **`eq308_one` / `eq308`** (`qMcZ`) and **`eq314_one` / `eq314`** (`qMcH`) for all `N ≥ n ≥ 2`.
+
 ---
 
-## 2. Remaining Work (Circuit-Side Multi-Controlled Inductions & Decoding Soundness)
+## 2. Remaining Work (Appendix D.7–D.9, Decoding Soundness Appendix E, & Cited Theorem 4.4)
 
 Only **2 internal hypotheses** remain in `CompletenessHypotheses` (plus the single external citation `fig6_complete` = Theorem 4.4 of Fang–Heunen–Kaarsgaard [17]):
 
-1. **Appendix D.1, D.3–D.9 (Remaining Multi-Controlled Gate Inductions in `AppendixD.lean`)**:
-   - Prove `QCEqv 2 (.seq PP PP) (idN 2)` (from Eqs `(1)–(11)` or via `two_qubit_completeness_from_fig6`).
-   - Prove `mcZ_anc_invol (k : ℕ)` for `k = 3` (4 qubits, Appendix D.3) and inductively for `k + 3` (Appendix D.5), unlocking `mcZX_mcXZ_inv` and `mcH_anc_invol` for all `k` via the reductions already proved in `AppendixD.lean`.
-   - Prove full control-wire symmetry (`mcZ_anc_swap_ctrl`) and positive+negative control merge (`mcZ_anc_merge_ctrl`) inductively for all `k`.
+1. **Appendix D.7–D.9 (Remaining Multi-Controlled Commutation & `ZX`/`XZ` Laws, Eqs `(315)–(317)` & `(333)–(360)`)**:
+   - 4-qubit base cases (`eq181`, `eq190`, `eq195`, `eq203`, `eq204`) from `CompleteAt 3`.
+   - General commutation laws `(335)–(345)` and `ZX`/`XZ` laws `(333)–(334)`, `(346)–(360)` for all `n`.
 
 2. **Appendices E.2–E.5 (`lemma_8_6` and `lemma_8_8`)**:
    - **Lemma 8.4** (Appendix E.2): Gray-code adjacent-pair telescoping of `DnNegNeg` to `placeMc1 ... (mcZ_anc (n - 1))`.
    - **Lemma 8.5** (Appendix E.3): `DnNegX` on Gray-adjacent `(x0y, x1y)` → `placeMc1 ... (mcXZ/mcZX (n - 1))`.
-   - **Lemma 8.6** (Appendix E.4): `QC ⊢ D(E_{k,l}(c)) = id_k ⊗ c ⊗ id_l` by induction on `c` using Lemmas 8.4, 8.5, and `mcZ_anc_merge_ctrl`.
+   - **Lemma 8.6** (Appendix E.4): `QC ⊢ D(E_{k,l}(c)) = id_k ⊗ c ⊗ id_l` by induction on `c` using Lemmas 8.4, 8.5, and `eq309`/`eq310`.
    - **Lemma 8.8** (Appendix E.5): `EqvFig8 w1 w2 → QCEqv n (Dn w1) (Dn w2)` across all 27 Figure 8 equation schemas `(20)–(46)`.
+
+3. **External Cited Result (`fig6_complete`, Theorem 4.4 of Fang–Heunen–Kaarsgaard [17])**:
+   - Formalize `∀ N ≥ 2, GenG.CompletenessFig6 N` to make `theorem_8_9_completeness` and `sound_and_complete_iff` completely unconditional.

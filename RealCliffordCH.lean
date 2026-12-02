@@ -16,6 +16,13 @@ public import RealCliffordCH.Circuits.Shortcuts
 public import RealCliffordCH.Circuits.EquationalTheory
 public import RealCliffordCH.Circuits.AppendixB
 public import RealCliffordCH.Circuits.AppendixD
+public import RealCliffordCH.Circuits.WireRouting
+public import RealCliffordCH.Circuits.AppendixD3
+public import RealCliffordCH.Circuits.AppendixD4
+public import RealCliffordCH.Circuits.AppendixDGeneral
+public import RealCliffordCH.Circuits.AppendixDGeneral2
+public import RealCliffordCH.Circuits.AppendixDGeneral3
+public import RealCliffordCH.Circuits.AppendixDGeneral4
 public import RealCliffordCH.Circuits.SeqCircuits
 public import RealCliffordCH.Completeness.OneQubit
 public import RealCliffordCH.Completeness.TwoQubit
